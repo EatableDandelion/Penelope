@@ -21,6 +21,15 @@
     }
     button:hover { background: #334155; }
   </style>
+  <script type="importmap">
+	{
+		"imports": {
+			"penelope": "../../Penelope.js",
+			"penelope/": "../../",
+			"PlotSimApp.js": "../../src/apps/PlotSimApp.js"
+		}
+	}
+  </script>
 </head>
 <body>
   <canvas id="gl-canvas"></canvas>
@@ -29,7 +38,6 @@
   <div id="ui">
     <div><strong>Controls</strong> ([Space] Pause · [R] Reset)</div>
   </div>
-
   <script type="module">
     import { MySimulation } from "./MySimulation.js";
 

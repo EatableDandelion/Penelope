@@ -1,4 +1,4 @@
-# Penelope Engine V34 — Developer API Guide
+# Penelope Engine V1.0 — Developer API Guide
 
 ## 1. Core Architecture & Mental Model
 * **Coordinate System**: Right-handed **Z-up** (`+X` right/forward identity, `+Y` left, `+Z` up).

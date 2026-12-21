@@ -15,10 +15,18 @@
     }
     label { display: flex; justify-content: space-between; }
     input, button { width: 100%; }
-  </style>
-  <script type="importmap">
-    { "imports": { "penelope": "./Penelope.js", "penelope/": "./" } }
-  </script>
+     </style>
+	<script type="importmap">
+	{
+		"imports": {
+			"penelope": "../../Penelope.js",
+			"penelope/": "../../",
+			"Sim3DApp.js": "../../src/apps/Sim3DApp.js",
+			"Sim2DApp.js": "../../src/apps/Sim2DApp.js"
+		}
+	}
+	</script>
+
 </head>
 <body>
   <canvas id="gl-canvas"></canvas>

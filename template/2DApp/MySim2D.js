@@ -1,4 +1,4 @@
-import { Sim2DApp } from "./Sim2DApp.js";
+import { Sim2DApp } from "Sim2DApp.js";
 import { MouseButton, Color } from "penelope";
 
 export class MySim2D extends Sim2DApp {

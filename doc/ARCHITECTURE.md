@@ -1,38 +1,31 @@
-# Penelope Engine V34 — Architecture & Data-Flow Reference (`ARCHITECTURE.md`)
+# Penelope Engine V1.0 — Architecture & Data-Flow Reference (`ARCHITECTURE.md`)
 
-A high-level blueprint of how **Penelope Engine V34** routes data each frame, manages WebGL2 state, and owns GPU resources. Use this guide when debugging rendering passes, multi-layer routing, or extending the engine (e.g., Deferred Light Volumes, Instanced Picking, or Static Batching).
+A high-level blueprint of how **Penelope Engine V1.0** routes data each frame, manages WebGL2 state, and owns GPU resources. Use this guide when debugging rendering passes, multi-layer routing, or extending the engine (e.g., Deferred Light Volumes, Instanced Picking, or Static Batching).
 
 ---
 
 ## 1. Module Dependency & Facade Map
 
 ```text
-                        ┌─────────────────────────────────────────┐
-                        │            User Application             │
-                        │ (Main.js / App / PlotSimulationApp /    │
-                        │          Express gfx.run())             │
-                        └────────────────────┬────────────────────┘
-                                             │
-                                             ▼
-┌──────────────────────┐        ┌─────────────────────────┐        ┌──────────────────────┐
-│    AssetManager      │───────▶│      Penelope (gfx)       │◀───────│     Express.js       │
-│  .vs/.fs/.obj/imgs   │        │   (Single Entry Facade) │        │  Fallback Shaders &  │
-└──────────────────────┘        │  + managedResources Set │        │  Primitives/Entities │
-                                └────────────┬────────────┘        └──────────────────────┘
-                                             │
-          ┌──────────────────┬───────────────┼───────────────┬──────────────────┐
-          ▼                  ▼               ▼               ▼                  ▼
-┌──────────────────┐ ┌──────────────┐ ┌─────────────┐ ┌─────────────┐ ┌──────────────────┐
-│     Renderer     │ │  PostProcess │ │  Shadow1D   │ │  GPUPicker  │ │ Input/CamCtrl/   │
-│ Forward/Deferred │ │ HDR + Bloom  │ │ Layer 1 & 2 │ │ OffscreenID │ │ DebugDraw/Terrain│
-│ + RenderLayers   │ │              │ │             │ │             │ │ /Plot2D/Batches  │
-└────────┬─────────┘ └──────────────┘ └─────────────┘ └─────────────┘ └──────────────────┘
-         │
-         ▼
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                       Core WebGL2 Wrappers (Zero-Alloc Runtime)                        │
-│ Camera/Camera2D │ Transform/2D │ Mesh (VAO/VBO) │ Material │ Shader │ Texture │ Color │
-└────────────────────────────────────────────────────────────────────────────────────────┘
+                        +-----------------------------------------+
+
+                        |            User Application             |
+                        | (Main.js / App / PlotSimulationApp /    |
+                        |          Express gfx.run())             |
+                        +--------------------+--------------------+
+                                             |
+                                             v
++----------------------+        +-------------------------+        +----------------------+
+
+|    AssetManager      |------->|      Penelope (gfx)     |<-------|     Express.js       |
+|  .vs/.fs/.obj/imgs   |        |  (Single Entry Facade)  |        |  Fallback Shaders &  |
++----------------------+        | + managedResources Set  |        |  Primitives/Entities |
+                                +------------+------------+        +----------------------+
+                                             |
+          +------------------+---------------+---------------+------------------+
+          v                  v               v               v                  v
++------------------+ +--------------+ +-------------+ +-------------+ +------------------+
+
 ```
 
 ---
@@ -43,62 +36,66 @@ Every frame follows a deterministic, zero-heap-allocation flow:
 
 ```text
 1. gfx.beginFrame(camera, timeSeconds)
-   ├── gfx.resize() ──▶ updates <canvas> physical size + post.resize(w, h)
-   ├── camera.setViewport(0, 0, w, h, dpr) ──▶ recomputes viewProj & invViewProj
-   ├── For each layer in gfx.renderLayers:
-   │     └── layer.camera?.setViewport(0, 0, w, h, dpr)
-   └── gfx.setGlobalParameter(GlobalParam.TIME, timeSeconds)
+   +-- gfx.resize() --> updates <canvas> physical size + post.resize(w, h)
+   +-- camera.setViewport(0, 0, w, h, dpr) --> recomputes viewProj & invViewProj
+   +-- For each layer in gfx.renderLayers:
+   |     +-- layer.camera?.setViewport(0, 0, w, h, dpr)
+   +-- gfx.setGlobalParameter(GlobalParam.TIME, timeSeconds)
 
 2. User Update & Submission Phase
-   ├── Optional Offscreen Pick (on click/hover, BEFORE visual submits):
-   │     picker.submit(mesh, model, id) ──▶ picker.pick(...) ──▶ renders RGBA8 FBO & readPixels
-   ├── Optional 1D Shadow Casters:
-   │     shadow1D.clear() ──▶ addCircleShadow / addSegmentShadow (Layer 1)
-   │                        ──▶ submitBox / submitCaster (Layer 2)
-   ├── Optional Deformable Terrain:
-   │     terrain.update(gfx) ──▶ MarchingSquares.submitShadows(...)
-   ├── Optional 2D HUD Plotting:
-   │     curve.pushPoint(x, y) ──▶ plot.update(allData?) ──▶ plot.submit() (queues PassID.HUD)
-   ├── Optional Instanced / Thick SDF Line Batches:
-   │     spriteBatch.draw(cmd) / lineBatch.draw(...) ──▶ writes into pre-allocated typed arrays
-   └── Scene Queueing:
-         gfx.submit(mesh, material, transformOrMat4, uniformList?) ──▶ pushes into Renderer.renderQueue
+   +-- Optional Offscreen Pick (on click/hover, BEFORE visual submits):
+   |     picker.submit(mesh, model, id) --> picker.pick(...) --> renders RGBA8 FBO & readPixels
+   +-- Optional 1D Shadow Casters:
+   |     shadow1D.clear() --> addCircleShadow / addSegmentShadow (Layer 1)
+   |                        --> submitBox / submitCaster (Layer 2)
+   +-- Optional Deformable Terrain:
+   |     terrain.update(gfx) --> MarchingSquares.submitShadows(...)
+   +-- Optional 2D HUD Plotting:
+   |     curve.pushPoint(x, y) --> plot.update(allData?) --> plot.submit() (queues PassID.HUD)
+   +-- Optional Instanced / Thick SDF Line Batches:
+   |     spriteBatch.draw(cmd) / lineBatch.draw(...) --> writes into pre-allocated typed arrays
+   +-- Scene Queueing:
+         gfx.submit(mesh, material, transformOrMat4, uniformList?) --> pushes into Renderer.renderQueue
 
 3. gfx.endFrame(camera)
-   ├── For each batch in gfx.batches (InstancedBatch, LineBatch):
-   │     └── batch.flush() ──▶ uploads subarrays & submits instanced draw call
-   ├── debug.flush(gfx) ──▶ batches GL_LINES into PassID.HUD draw call
-   ├── gfx.render(camera, targetRT)
-   │     ├── [IF gfx.renderLayers.length > 0]
-   │     │     └── Iterates ordered layers (e.g., Layer 0: 3D OPAQUE + Bloom → Layer 1: Camera2D HUD):
-   │     │           ├── Uploads GlobalUBO & LightUBO for layer.camera
-   │     │           ├── Sorts renderQueue once; filters by layer.passes (PassID Set)
-   │     │           ├── Clears target on layer 0 (or layer.clearTarget), preserves prior layers otherwise
-   │     │           ├── Keeps queue until final layer (keepQueue = i < lastIdx)
-   │     │           └── Runs post.render() only on layers with layer.postProcess === true
-   │     │
-   │     └── [IF Single-Camera Mode (renderLayers empty)]
-   │           ├── Uploads GlobalUBO (binding 0) & LightUBO (binding 1)
-   │           ├── Updates Shadow1D: uploads Layer 1 R32F atlas + runs Layer 2 GPU ray pass
-   │           ├── Sorts renderQueue by (passID, shader.id, material.id)
-   │           │
-   │           ├── [IF Forward Mode]
-   │           │     └── Draws BACKGROUND(0) → OPAQUE(10) → CUTOUT(20) → TRANSPARENT(30) → HUD(40)
-   │           │
-   │           └── [IF Deferred Mode]
-   │                 ├── 1. Binds GBuffer MRT FBO ──▶ draws OPAQUE(10) & CUTOUT(20) into Albedo+Spec & WorldNormal
-   │                 ├── 2. Binds target FBO (or PostProcess HDR FBO) ──▶ fullscreen Deferred Light pass
-   │                 ├── 3. Blits GBuffer 24-bit depth buffer onto target FBO
-   │                 └── 4. Draws Forward TRANSPARENT(30) → HUD(40) on top
-   │           └── [IF gfx.post active] ──▶ post.render() (BloomPass / ShaderPass → ACES Tone Map)
-   └── input.endFrame() ──▶ resets per-frame pressed/released/wheel/mouse deltas
+   +-- For each batch in gfx.batches (InstancedBatch, LineBatch):
+   |     +-- batch.flush() --> uploads subarrays & submits instanced draw call
+   +-- debug.flush(gfx) --> batches GL_LINES into PassID.HUD draw call
+   +-- gfx.render(camera, targetRT)
+   |     +-- [IF gfx.renderLayers.length > 0]
+
+   |     |     +-- Iterates ordered layers (e.g., Layer 0: 3D OPAQUE + Bloom -> Layer 1: Camera2D HUD):
+   |     |           +-- Uploads GlobalUBO & LightUBO for layer.camera
+   |     |           +-- Sorts renderQueue once; filters by layer.passes (PassID Set)
+   |     |           +-- Clears target on layer 0 (or layer.clearTarget), preserves prior layers otherwise
+   |     |           +-- Keeps queue until final layer (keepQueue = i < lastIdx)
+   |     |           +-- Runs post.render() only on layers with layer.postProcess === true
+   |     |
+   |     +-- [IF Single-Camera Mode (renderLayers empty)]
+   |           +-- Uploads GlobalUBO (binding 0) & LightUBO (binding 1)
+   |           +-- Updates Shadow1D: uploads Layer 1 R32F atlas + runs Layer 2 GPU ray pass
+   |           +-- Sorts renderQueue by (passID, shader.id, material.id)
+
+   |           |
+   |           +-- [IF Forward Mode]
+
+   |           |     +-- Draws BACKGROUND(0) -> OPAQUE(10) -> CUTOUT(20) -> TRANSPARENT(30) -> HUD(40)
+   |           |
+   |           +-- [IF Deferred Mode]
+   |                 +-- 1. Binds GBuffer MRT FBO --> draws OPAQUE(10) & CUTOUT(20) into Albedo+Spec & WorldNormal
+   |                 +-- 2. Binds target FBO (or PostProcess HDR FBO) --> fullscreen Deferred Light pass
+   |                 +-- 3. Blits GBuffer 24-bit depth buffer onto target FBO
+   |                 +-- 4. Draws Forward TRANSPARENT(30) -> HUD(40) on top
+   |           +-- [IF gfx.post active] --> post.render() (BloomPass / ShaderPass -> ACES Tone Map)
+   +-- input.endFrame() --> resets per-frame pressed/released/wheel/mouse deltas
+
 ```
 
 ---
 
 ## 3. WebGL2 State & Binding Conventions
 
-To keep draw calls fast and predictable, Penelope Engine V34 enforces fixed hardware binding points and vertex attribute locations:
+To keep draw calls fast and predictable, Penelope Engine V1.0 enforces fixed hardware binding points and vertex attribute locations:
 
 | Resource Type | Binding Slot | Owner | Notes |
 |---|---|---|---|

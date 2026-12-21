@@ -1,5 +1,5 @@
-import { PlotSimulationApp } from "./PlotSimApp.js";
-import { Color } from "./Penelope.js";
+import { PlotSimulationApp } from "PlotSimApp.js";
+import { Color } from "penelope";
 
 export class MySimulation extends PlotSimulationApp {
   constructor() {

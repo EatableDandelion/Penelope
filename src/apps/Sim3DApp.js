@@ -2,7 +2,7 @@ import {
   Penelope, PnlpConfig, CamController, PassID,
   CameraOrigin, KeyCode, Color, Curve
 } from "penelope";
-import { Vec3 } from "penelope/Math/Vec.js";
+import { Vec3 } from "../core/Math/Vec.js";
 import { PlotPanel, ParameterBinder } from "./PlotSimApp.js";
 
 /**

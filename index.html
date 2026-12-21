@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Penelope Engine (V1.0) — Zero-Allocation WebGL2 2D/3D, Plotting &amp; Naval CAD</title>
+	<meta name="description" content="Penelope Engine is a lightweight, zero-allocation WebGL2 2D/3D rendering, Forward/Deferred pipeline, 1D polar shadow, live 2D telemetry plotting, and Naval CAD engine in pure ES6+.">
+	<style>
+		:root {
+			--bg: #0d1117;
+			--panel: #161b22;
+			--border: #30363d;
+			--text: #e6edf3;
+			--muted: #8b949e;
+			--accent: #58a6ff;
+			--green: #3fb950;
+		}
+		* { box-sizing: border-box; }
+		body {
+			margin: 0;
+			font-family: system-ui, -apple-system, sans-serif;
+			background: var(--bg);
+			color: var(--text);
+			line-height: 1.5;
+		}
+		.container {
+			max-width: 960px;
+			margin: 0 auto;
+			padding: 2rem 1.25rem 4rem;
+		}
+		header {
+			display: flex;
+			justify-content: space-between;
+			align-items: flex-start;
+			flex-wrap: wrap;
+			gap: 1rem;
+			margin-bottom: 1.75rem;
+		}
+		h1 {
+			margin: 0 0 0.25rem;
+			font-size: 1.85rem;
+		}
+		.subtitle {
+			margin: 0;
+			color: var(--muted);
+			max-width: 640px;
+		}
+		.gh-btn {
+			display: inline-block;
+			padding: 0.55rem 1rem;
+			background: var(--panel);
+			border: 1px solid var(--border);
+			border-radius: 6px;
+			color: var(--text);
+			text-decoration: none;
+			font-weight: 600;
+			font-size: 0.92rem;
+		}
+		.gh-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+		.hero-canvas-wrap {
+			position: relative;
+			width: 100%;
+			height: 300px;
+			background: #121722;
+			border: 1px solid var(--border);
+			border-radius: 10px;
+			overflow: hidden;
+			margin-bottom: 2.25rem;
+		}
+		canvas#hero-gl {
+			display: block;
+			width: 100%;
+			height: 100%;
+		}
+		.canvas-badge {
+			position: absolute;
+			bottom: 10px;
+			left: 12px;
+			background: rgba(13, 17, 23, 0.78);
+			border: 1px solid var(--border);
+			padding: 0.25rem 0.65rem;
+			border-radius: 5px;
+			font-size: 0.8rem;
+			color: var(--muted);
+			pointer-events: none;
+		}
+
+		h2 {
+			font-size: 1.15rem;
+			margin: 0 0 1rem;
+			border-bottom: 1px solid var(--border);
+			padding-bottom: 0.4rem;
+		}
+		.grid {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+			gap: 1rem;
+			margin-bottom: 2rem;
+		}
+		.card {
+			display: flex;
+			flex-direction: column;
+			justify-content: space-between;
+			background: var(--panel);
+			border: 1px solid var(--border);
+			border-radius: 8px;
+			padding: 1rem 1.15rem;
+			text-decoration: none;
+			color: inherit;
+			transition: border-color 0.15s ease, transform 0.15s ease;
+		}
+		.card:hover {
+			border-color: var(--accent);
+			transform: translateY(-2px);
+		}
+		.card-title {
+			font-weight: 600;
+			color: var(--accent);
+			margin-bottom: 0.35rem;
+			font-size: 1rem;
+		}
+		.card-desc {
+			color: var(--muted);
+			font-size: 0.88rem;
+			margin: 0;
+		}
+		.tag {
+			display: inline-block;
+			margin-top: 0.75rem;
+			font-size: 0.75rem;
+			color: var(--green);
+			font-family: ui-monospace, SFMono-Regular, monospace;
+		}
+	</style>
+</head>
+<body>
+	<div class="container">
+		<header>
+			<div>
+				<h1>Penelope Engine (V1.0)</h1>
+				<p class="subtitle">Zero-allocation WebGL2 2D/3D Rendering, Simulation, Live Plotting &amp; Naval CAD Engine in pure ES6+ JavaScript.</p>
+			</div>
+			<a class="gh-btn" href="https://github.com/EatabableDandelion/Penelope" target="_blank" rel="noopener">View on GitHub</a>
+
+		</header>
+
+		<div class="hero-canvas-wrap">
+			<canvas id="hero-gl"></canvas>
+			<div class="canvas-badge">Live WebGL2 Express Mode Preview (Right-Handed Z-Up)</div>
+		</div>
+
+		<h2>Test Suite &amp; Interactive Demos</h2>
+		<div class="grid">
+			<a class="card" href="examples/showcase.html">
+				<div>
+					<div class="card-title">Interactive Engine Showcase</div>
+					<p class="card-desc">Full-screen WebGL2 feature showcase demonstrating lighting, shadows, batching, and camera controls.</p>
+				</div>
+				<span class="tag">showcase.html</span>
+			</a>
+
+			<a class="card" href="tests/runner.html">
+				<div>
+					<div class="card-title">Automated Test &amp; Smoke Runner</div>
+					<p class="card-desc">Runs vector math, color packing, define deduplication, scissor viewport isolation, and live demo iframe checks.</p>
+				</div>
+				<span class="tag">tests/runner.html</span>
+			</a>
+
+			<a class="card" href="template/2DApp/index.html">
+				<div>
+					<div class="card-title">2D template</div>
+				</div>
+				<span class="tag">template/2DApp/</span>
+			</a>
+			
+			<a class="card" href="template/3DApp/index.html">
+				<div>
+					<div class="card-title">3D template</div>
+				</div>
+				<span class="tag">template/3DApp/</span>
+			</a>
+			
+			<a class="card" href="template/PlotApp/index.html">
+				<div>
+					<div class="card-title">Plot app template</div>
+				</div>
+				<span class="tag">template/PlotApp/</span>
+			</a>
+
+			<a class="card" href="doc/API_GUIDE.md">
+				<div>
+					<div class="card-title">Developer API Guide</div>
+					<p class="card-desc">Complete class &amp; method reference, shader #define flags, and multi-layer viewport routing guide.</p>
+				</div>
+				<span class="tag">doc/API_GUIDE.md</span>
+			</a>
+
+			<a class="card" href="doc/ARCHITECTURE.md">
+				<div>
+					<div class="card-title">Engine Architecture</div>
+					<p class="card-desc">Per-frame pipeline execution diagram, UBO/texture binding slots, and GPU resource ownership matrix.</p>
+				</div>
+				<span class="tag">doc/ARCHITECTURE.md</span>
+			</a>
+		</div>
+	</div>
+
+		<script type="module">
+		import { Penelope, Color } from "./Penelope.js";
+
+		try {
+			const gfx = new Penelope("#hero-gl");
+
+			// 1. Lighting & Camera Setup
+			if (gfx.addDirectionalLight) {
+				gfx.addDirectionalLight({ dir: [-0.5, -0.7, -1.0], color: Color.WHITE, intensity: 1.5 });
+			}
+			if (gfx.setAmbientLight) {
+				gfx.setAmbientLight(Color.fromHex("#1b2436"), 0.6);
+			}
+			if (gfx.camera) {
+				gfx.camera.setPosition(4.5, -4.5, 3.2);
+				gfx.camera.lookAt(0, 0, 0.2);
+			}
+
+			// 2. Ground Plane + Orbiting Satellites
+			gfx.addQuad({ pos: [0, 0, -0.6], scale: 10, color: Color.fromHex("#131926") });
+
+			const core = gfx.addCube({ pos: [0, 0, 0.3], scale: 0.85, color: Color.fromHex("#38bdf8") });
+			const satellites = [];
+			const palette = ["#3fb950", "#f59e0b", "#a855f7", "#ec4899", "#22d3ee", "#fb7185"];
+
+			for (let i = 0; i < palette.length; i++) {
+				const sat = gfx.addCube({
+					pos: [2.0, 0, 0.3],
+					scale: 0.28,
+					color: Color.fromHex(palette[i])
+				});
+				satellites.push({ mesh: sat, phase: (i / palette.length) * Math.PI * 2 });
+			}
+
+			// 3. Animate Z-up Core & Inclined Orbital Ring
+			gfx.run((dt, t) => {
+				core.rotateZ(dt * 0.8);
+				core.z = 0.3 + Math.sin(t * 2.0) * 0.12;
+
+				for (let i = 0; i < satellites.length; i++) {
+					const s = satellites[i];
+					const angle = t * 1.1 + s.phase;
+					const radius = 2.0 + Math.sin(t * 1.5 + i) * 0.18;
+					s.mesh.x = Math.cos(angle) * radius;
+					s.mesh.y = Math.sin(angle) * radius;
+					s.mesh.z = 0.35 + Math.sin(angle * 2.0) * 0.35;
+					s.mesh.rotateZ(dt * 2.0);
+				}
+			});
+		} catch (err) {
+			console.error("WebGL2 preview error:", err);
+		}
+	</script>
+
+</body>
+</html>
+

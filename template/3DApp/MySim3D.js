@@ -1,4 +1,4 @@
-import { Sim3DApp } from "./Sim3DApp.js";
+import { Sim3DApp } from "Sim3DApp.js";
 import { Color } from "penelope";
 
 export class MySim3D extends Sim3DApp {
