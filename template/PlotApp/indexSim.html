@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Penelope Simulation</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0f172a; color: #e2e8f0; font: 13px monospace; overflow: hidden; }
+    #gl-canvas, #plot-overlay { position: fixed; inset: 0; width: 100%; height: 100%; }
+    #plot-overlay { pointer-events: none; }
+    #ui {
+      position: fixed; top: 16px; left: 16px; width: 250px;
+      background: rgba(15, 23, 42, 0.9); border: 1px solid #334155;
+      border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    label { display: flex; justify-content: space-between; }
+    input[type="range"] { width: 100%; }
+    button {
+      padding: 6px; background: #1e293b; color: #e2e8f0;
+      border: 1px solid #334155; border-radius: 4px; cursor: pointer;
+    }
+    button:hover { background: #334155; }
+  </style>
+</head>
+<body>
+  <canvas id="gl-canvas"></canvas>
+  <div id="plot-overlay"></div>
+
+  <div id="ui">
+    <div><strong>Controls</strong> ([Space] Pause · [R] Reset)</div>
+  </div>
+
+  <script type="module">
+    import { MySimulation } from "./MySimulation.js";
+
+    const app = new MySimulation();
+    app.run();
+    window.addEventListener("beforeunload", () => app.destroy());
+  </script>
+</body>
+</html>
+

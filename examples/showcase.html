@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Penelope Engine — V34 Interactive Showcase & Regression Suite</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; overflow: hidden; background: #0c0e14;
+      color: #e6e9f0; font-family: monospace; font-size: 13px;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #panel {
+      position: fixed; top: 12px; left: 12px; width: 350px; padding: 12px 14px;
+      background: rgba(11, 14, 20, 0.86); border: 1px solid #2e3646;
+      border-radius: 6px; backdrop-filter: blur(4px); z-index: 10;
+    }
+    #panel h1 { margin: 0 0 8px 0; font-size: 14px; color: #7cc4ff; }
+    select {
+      width: 100%; padding: 6px 8px; margin-bottom: 8px;
+      background: #171c28; color: #eef2fa; border: 1px solid #3c465c;
+      border-radius: 4px; font-family: monospace; font-size: 13px; cursor: pointer;
+    }
+    #desc { color: #b8c0d4; line-height: 1.45; margin-bottom: 6px; }
+    #status { color: #63e696; line-height: 1.4; }
+  </style>
+</head>
+<body>
+  <div id="panel">
+    <h1>Penelope Engine V34 — Showcase</h1>
+    <select id="mode-select">
+      <option value="express">1. Express Mode (Zero External Assets)</option>
+      <option value="shadows">2. 1D Polar Shadows + Deformable Terrain</option>
+      <option value="picker">3. GPUPicker + HDR Bloom</option>
+      <option value="bake">4. GPU Texture Baking + Normal/Height Map</option>
+      <option value="deferred">5. Deferred Rendering (48 Point Lights)</option>
+      <option value="batch2d">6. Camera2D + Zero-GC InstancedBatch + SDF Lines</option>
+      <option value="multilayer">7. Multi-Layer Routing (3D Bloom + Crisp HUD Plot2D)</option>
+    </select>
+    <div id="desc"></div>
+    <div id="status">Initializing...</div>
+  </div>
+  <canvas id="gl-canvas"></canvas>
+
+  <script type="module">
+    import {
+      Penelope, PnlpConfig, AssetManager, CamController,
+      MouseButton, Geometry2D, PassID,
+      ShaderID, ShaderFlag, Uniform, CameraOrigin, Color, Curve
+    } from "../Penelope.js";
+    import { DeformableTerrain, MarchingSquares } from "../src/cad/MarchingSquares.js";
+    import { Vec3 } from "../src/core/Math/Vec.js";
+
+    const selectEl = document.getElementById("mode-select");
+    const descEl   = document.getElementById("desc");
+    const statusEl = document.getElementById("status");
+
+    let activeCleanup = null;
+
+    async function launchMode(mode) {
+      if (activeCleanup) {
+        activeCleanup();
+        activeCleanup = null;
+      }
+
+      // Recreate canvas to guarantee a clean WebGL2 context across Forward/Deferred switches
+      const oldCanvas = document.getElementById("gl-canvas");
+      const canvas = document.createElement("canvas");
+      canvas.id = "gl-canvas";
+      oldCanvas.replaceWith(canvas);
+
+      const cfg = new PnlpConfig();
+      cfg.debug = true;
+      cfg.deferred = (mode === "deferred");
+
+      const gfx = new Penelope(canvas, cfg);
+      const assets = new AssetManager(gfx);
+      gfx.useAssets(assets);
+
+      const nonGpuDisposables = [];
+      activeCleanup = () => {
+        for (const d of nonGpuDisposables) {
+          if (d && typeof d.destroy === "function") d.destroy();
+        }
+        assets.destroy();
+        gfx.destroy(); // Auto-frees all tracked Meshes, Materials, Textures, RenderTargets, Plots, Pickers!
+      };
+
+      const zAxis = new Vec3(0, 0, 1);
+
+      // ======================================================================
+      // MODE 1: EXPRESS MODE (Zero external shaders or meshes)
+      // ======================================================================
+      if (mode === "express") {
+        descEl.textContent = "Zero external .vs/.fs/.obj files. Uses inline shaders, cached primitives, QuickEntity, Color presets, and gfx.run().";
+        statusEl.textContent = "LMB: Orbit | RMB / Shift+LMB: Pan | Wheel: Zoom";
+
+        gfx.addQuad({ pos: [0, 0, -0.5], scale: 7.0, color: Color.fromHex("#384052") });
+        const box = gfx.addCube({ pos: [0, 0, 0.25], scale: 0.85, color: Color.GREEN });
+        const orb = gfx.addCircle({ pos: [1.8, 0, 0.05], scale: 0.45, lit: false, color: Color.YELLOW });
+
+        const lamp = gfx.addPointLight({
+          position: [1.8, 0, 0.6],
+          color: [1.0, 0.72, 0.25, 4.0],
+          radius: 6.0
+        });
+        gfx.createBloomPass({ threshold: 1.0, intensity: 0.7 });
+
+        gfx.run((dt, t) => {
+          box.rotateZ(dt * 1.4);
+          box.z = 0.25 + Math.sin(t * 2.5) * 0.15;
+          orb.x = Math.cos(t * 1.2) * 1.8;
+          orb.y = Math.sin(t * 1.2) * 1.8;
+          lamp.setPosition(orb.x, orb.y, 0.6);
+        });
+        return;
+      }
+
+      // ======================================================================
+      // MODE 2: 1D POLAR SHADOWS + MARCHING SQUARES DEFORMABLE TERRAIN
+      // ======================================================================
+      if (mode === "shadows") {
+        descEl.textContent = "Layer 1 CPU + Layer 2 GPU 1D polar shadows with DeformableTerrain. Left-click terrain to carve holes!";
+        statusEl.textContent = "Click anywhere on the XY plane to deform terrain";
+
+        await assets.loadAll({
+          shaders: [ShaderID.LIT, ShaderID.DEBUG],
+          meshes: ["Models/cube.obj"]
+        });
+
+        const input = gfx.createInput();
+        const debug = gfx.createDebugDraw(assets.getShader(ShaderID.DEBUG));
+        const shadow1D = gfx.createShadow1D({ maxLights: 8, resolution: 512 });
+
+        gfx.addDirectionalLight({ direction: [0.3, 0.5, -0.9], color: [0.6, 0.65, 0.75, 0.4] });
+        const torch = gfx.addPointLight({
+          position: [0.0, 0.0, 0.4],
+          color: [1.0, 0.75, 0.35, 5.5],
+          radius: 9.0,
+          castShadow: true,
+          shadowBias: 0.06,
+          shadowSoftness: 1.4
+        });
+
+        const camera = gfx.createCamera();
+        const ctrl = new CamController(input, new Vec3(0, 0, 0), camera);
+        ctrl.distance = 9.0;
+
+        const nx = 48, ny = 48;
+        const grid = new Float32Array(nx * ny);
+        for (let j = 0; j < ny; j++) {
+          for (let i = 0; i < nx; i++) {
+            const wx = -5 + (i / (nx - 1)) * 10;
+            const wy = -5 + (j / (ny - 1)) * 10;
+            const r = Math.hypot(wx, wy);
+            grid[j * nx + i] = (r > 2.0 && r < 4.4) ? 1.0 : 0.0;
+          }
+        }
+        const terrain = new DeformableTerrain(grid, -5, 5, -5, 5, nx, ny);
+        terrain.z = 0.05;
+        terrain.update(gfx);
+        nonGpuDisposables.push(terrain);
+
+        const floorMesh = Geometry2D.createQuad(gfx, 12, 12);
+        const floorTr = gfx.createTransform3D();
+
+        const floorMat = gfx.createLitMaterial({
+          color: Color.fromHex("#404757"),
+          ambient: [0.05, 0.06, 0.08],
+          shininess: 16.0
+        });
+        const wallMat = gfx.createLitMaterial({
+          color: Color.ORANGE,
+          ambient: [0.1, 0.08, 0.08],
+          shininess: 32.0
+        });
+
+        const cubeMesh = assets.getMesh("Models/cube.obj");
+        const moverTr = gfx.createTransform3D().setScale(0.65);
+
+        gfx.loop((dt, t) => {
+          ctrl.update(dt);
+
+          if (input.wasMousePressed(MouseButton.LEFT)) {
+            const ray = camera.screenToWorld(input.mX, input.mY, canvas.clientHeight);
+            if (Math.abs(ray.direction[2]) > 1e-5) {
+              const hitT = -ray.origin[2] / ray.direction[2];
+              if (hitT > 0) {
+                const hx = ray.origin[0] + ray.direction[0] * hitT;
+                const hy = ray.origin[1] + ray.direction[1] * hitT;
+                for (let j = 0; j < ny; j++) {
+                  for (let i = 0; i < nx; i++) {
+                    const wx = -5 + (i / (nx - 1)) * 10;
+                    const wy = -5 + (j / (ny - 1)) * 10;
+                    if (Math.hypot(wx - hx, wy - hy) < 0.85) {
+                      terrain.setValue(i, j, 0.0);
+                    }
+                  }
+                }
+                terrain.update(gfx);
+              }
+            }
+          }
+
+          moverTr
+            .setPosition(Math.cos(t * 0.9) * 1.25, Math.sin(t * 0.9) * 1.25, 0.32)
+            .rotate(dt * 1.2, zAxis);
+
+          shadow1D.clear();
+          shadow1D.submitBox(moverTr.getModelMatrix(), 0.325, 0.325);
+          MarchingSquares.submitShadows(shadow1D, terrain, "gpu");
+
+          debug.drawLightGizmo(torch);
+          gfx.submit(floorMesh, floorMat, floorTr);
+          gfx.submit(cubeMesh, wallMat, moverTr);
+          if (terrain.areaMesh && terrain.areaMesh.count > 0) {
+            gfx.submit(terrain.areaMesh, wallMat);
+          }
+        }, camera);
+        return;
+      }
+
+      // ======================================================================
+      // MODE 3: GPUPICKER + HDR BLOOM
+      // ======================================================================
+      if (mode === "picker") {
+        descEl.textContent = "Offscreen 24-bit RGBA8 GPUPicker + HDR BloomPass. Click any cube to select and highlight it.";
+        statusEl.textContent = "Selected ID: None (0)";
+
+        await assets.loadAll({
+          shaders: [ShaderID.LIT, ShaderID.PICK_ID],
+          meshes: ["Models/cube.obj"]
+        });
+
+        const input = gfx.createInput();
+        const picker = gfx.createPicker({
+          shader: assets.getShader(ShaderID.PICK_ID),
+          width: 256,
+          height: 256
+        });
+        gfx.resize();
+	gfx.createBloomPass({ threshold: 1.0, intensity: 0.85 });
+
+
+        gfx.addDirectionalLight({ direction: [0.4, 0.7, -0.8], color: [1.0, 0.96, 0.92, 1.3] });
+
+        const camera = gfx.createCamera();
+        const ctrl = new CamController(input, new Vec3(0, 0, 0.3), camera);
+        ctrl.distance = 5.2;
+
+        const cubeMesh = assets.getMesh("Models/cube.obj");
+        const hiColor = new Float32Array([1.8, 1.45, 0.35, 1.0]); // HDR > 1.0 triggers bloom
+
+        const items = [];
+        let nextId = 1;
+        for (let row = -1; row <= 1; row++) {
+          for (let col = -1; col <= 1; col++) {
+            const id = nextId++;
+            const color = new Float32Array([0.25 + 0.25 * (col + 1), 0.35 + 0.2 * (row + 1), 0.85, 1.0]);
+            const tr = gfx.createTransform3D()
+              .setPosition(col * 1.35, row * 1.35, 0.35)
+              .setScale(0.75);
+            const mat = gfx.createLitMaterial({
+              color,
+              ambient: [0.1, 0.12, 0.16],
+              shininess: 32.0
+            });
+            items.push({ id, tr, mat, color });
+          }
+        }
+
+        let selectedId = 0;
+
+        gfx.loop((dt, t, vp) => {
+          ctrl.update(dt);
+          for (const it of items) {
+            it.tr.rotate(dt * (0.4 + it.id * 0.08), zAxis);
+          }
+
+          picker.resize(vp.width >> 1, vp.height >> 1);
+          if (input.wasMousePressed(MouseButton.LEFT)) {
+            for (const it of items) {
+              picker.submit(cubeMesh, it.tr.getModelMatrix(), it.id);
+            }
+            selectedId = picker.pick(camera, input.mX, input.mY, canvas.clientWidth, canvas.clientHeight);
+            statusEl.textContent = selectedId ? `Selected Cube ID: #${selectedId} (Blooming!)` : "Selected ID: None (0)";
+          }
+
+          for (const it of items) {
+            it.mat.setUniform(Uniform.COLOR, it.id === selectedId ? hiColor : it.color);
+            gfx.submit(cubeMesh, it.mat, it.tr);
+          }
+        }, camera);
+        return;
+      }
+
+      // ======================================================================
+      // MODE 4: GPU TEXTURE BAKING + TANGENT-SPACE NORMAL/HEIGHT PARALLAX
+      // ======================================================================
+      if (mode === "bake") {
+        descEl.textContent = "Bakes a procedural heightmap at load time, converts it to a tangent-space normal map, and renders parallax crevices.";
+        statusEl.textContent = "Baked 512x512 height & normal textures in < 2ms";
+
+        await assets.loadAll({
+          shaders: [
+            { path: ShaderID.LIT, defines: [ShaderFlag.NORMAL_MAP, ShaderFlag.HEIGHT_MAP] }
+          ]
+        });
+
+        const heightFS = `#version 300 es
+        precision highp float;
+        in vec2 v_uv;
+        out vec4 fragColor;
+        void main() {
+          vec2 g = fract(v_uv * 6.0) - 0.5;
+          float d = max(abs(g.x), abs(g.y));
+          float tile = smoothstep(0.48, 0.36, d);
+          float bump = 0.5 + 0.5 * sin(v_uv.x * 37.699) * cos(v_uv.y * 37.699);
+          float h = clamp(tile * 0.8 + bump * 0.2, 0.0, 1.0);
+          fragColor = vec4(h, h, h, 1.0);
+        }`;
+
+        const heightTex = gfx.bake(heightFS, 512, 512);
+        const normalTex = gfx.bakeNormalFromHeight(heightTex, 3.5);
+
+        // V34 createLitMaterial auto-selects NORMAL_MAP + HEIGHT_MAP shader variant & uniforms
+        const mat = gfx.createLitMaterial({
+          normalMap: normalTex,
+          heightMap: heightTex,
+          normalScale: 1.0,
+          heightScale: 0.045,
+          heightShadowStrength: 0.85,
+          color: Color.fromHex("#c7b8a3"),
+          ambient: [0.08, 0.09, 0.11],
+          shininess: 48.0
+        });
+
+        const quad = Geometry2D.createQuad(gfx, 4.0, 4.0);
+        const pos = new Float32Array([-2,-2,0,  2,-2,0,  2,2,0, -2,2,0]);
+        const nrm = new Float32Array([ 0, 0,1,  0, 0,1,  0,0,1,  0,0,1]);
+        const uv  = new Float32Array([ 0, 0,    1, 0,    1,1,    0,1]);
+        const idx = new Uint32Array([0,1,2, 0,2,3]);
+        quad.uploadTangents(quad.constructor.computeTangents(pos, nrm, uv, idx));
+
+        const input = gfx.createInput();
+        const camera = gfx.createCamera();
+        const ctrl = new CamController(input, new Vec3(0, 0, 0), camera);
+        ctrl.distance = 3.8;
+
+        const sun = gfx.addDirectionalLight({ direction: [0.6, 0.4, -0.5], color: [1.0, 0.95, 0.88, 1.4] });
+        const tr = gfx.createTransform3D();
+
+        gfx.loop((dt, t) => {
+          ctrl.update(dt);
+          sun.setDirection(Math.cos(t * 0.8) * 0.8, Math.sin(t * 0.8) * 0.8, -0.55);
+          gfx.submit(quad, mat, tr);
+        }, camera);
+        return;
+      }
+
+      // ======================================================================
+      // MODE 5: DEFERRED RENDERING (48 POINT LIGHTS)
+      // ======================================================================
+      if (mode === "deferred") {
+        descEl.textContent = "Deferred MRT GBuffer pipeline rendering 48 orbiting point lights simultaneously (auto-scaled maxLights = 64).";
+        statusEl.textContent = `Pipeline: Deferred | Active Lights: 48 / ${gfx.maxLights}`;
+
+        await assets.loadAll({
+          shaders: [
+            { path: ShaderID.LIT, defines: ShaderFlag.DEFERRED_PASS },
+            { path: ShaderID.LIT, defines: [ShaderFlag.DEFERRED_PASS, ShaderFlag.INSTANCED] },
+            ShaderID.DEFERRED_LIGHT
+          ],
+          meshes: ["Models/cube.obj"]
+        });
+
+        gfx.initDeferred(
+          assets.getShader(ShaderID.LIT, ShaderFlag.DEFERRED_PASS),
+          assets.getShader(ShaderID.DEFERRED_LIGHT),
+          canvas.width,
+          canvas.height,
+          assets.getShader(ShaderID.LIT, [ShaderFlag.DEFERRED_PASS, ShaderFlag.INSTANCED])
+        );
+
+        // createLitMaterial auto-appends DEFERRED_PASS when gfx.deferred === true!
+        const defMat = gfx.createLitMaterial({
+          color: Color.fromHex("#d1d6e0"),
+          ambient: [0.03, 0.04, 0.06],
+          shininess: 48.0
+        });
+
+        const floorMesh = Geometry2D.createQuad(gfx, 14, 14);
+        const floorTr = gfx.createTransform3D();
+        const cubeMesh = assets.getMesh("Models/cube.obj");
+
+        const pillars = [];
+        for (let y = -4; y <= 4; y += 2) {
+          for (let x = -4; x <= 4; x += 2) {
+            pillars.push(
+              gfx.createTransform3D().setPosition(x, y, 0.5).setScale(0.55, 0.55, 1.0)
+            );
+          }
+        }
+
+        const lights = [];
+        for (let i = 0; i < 48; i++) {
+          const hue = (i / 48) * Math.PI * 2;
+          const l = gfx.addPointLight({
+            position: [0, 0, 0.6],
+            color: [
+              0.5 + 0.5 * Math.cos(hue),
+              0.5 + 0.5 * Math.cos(hue + 2.094),
+              0.5 + 0.5 * Math.cos(hue + 4.188),
+              2.2
+            ],
+            radius: 3.2
+          });
+          lights.push({
+            light: l,
+            phase: hue,
+            ring: 1.5 + (i % 4) * 1.1,
+            speed: (i % 2 === 0 ? 1 : -1) * (0.4 + (i % 5) * 0.12)
+          });
+        }
+
+        const input = gfx.createInput();
+        const camera = gfx.createCamera();
+        const ctrl = new CamController(input, new Vec3(0, 0, 0.2), camera);
+        ctrl.distance = 9.5;
+
+        gfx.loop((dt, t) => {
+          ctrl.update(dt);
+          for (const entry of lights) {
+            const a = entry.phase + t * entry.speed;
+            entry.light.setPosition(Math.cos(a) * entry.ring, Math.sin(a) * entry.ring, 0.55);
+          }
+
+          gfx.submit(floorMesh, defMat, floorTr);
+          for (const tr of pillars) {
+            gfx.submit(cubeMesh, defMat, tr);
+          }
+        }, camera);
+        return;
+      }
+
+      // ======================================================================
+      // MODE 6: CAMERA2D + ZERO-GC INSTANCED BATCH + THICK SDF LINES
+      // ======================================================================
+      if (mode === "batch2d") {
+        descEl.textContent = "642 lit quads via Camera2D & zero-GC batch.draw(cmd) + 32 screen-space thick/dashed SDF lines + 1D polar shadows.";
+        statusEl.textContent = "Scroll wheel to zoom — Camera2D & SDF lines stay crisp";
+
+        await assets.loadAll({
+          shaders: [
+            { path: ShaderID.LIT, defines: ShaderFlag.INSTANCED },
+            ShaderID.LINE_INSTANCED
+          ]
+        });
+
+        const input = gfx.createInput();
+        // V34 first-class Camera2D (replaces manual Vec3 / lookAt / setOrthographic)
+        const camera = gfx.createCamera2D({ zoom: 38.0 });
+
+        const shadow1D = gfx.createShadow1D({ maxLights: 4, resolution: 1024 });
+        const light = gfx.addPointLight({
+          position: [0, 0, 0.8],
+          color: [1.0, 0.92, 0.8, 5.0],
+          radius: 18.0,
+          castShadow: true
+        });
+
+        const quad = Geometry2D.createQuad(gfx, 1.0, 1.0);
+        const instMat = gfx.createLitMaterial({
+          instanced: true,
+          color: Color.WHITE,
+          ambient: [0.18, 0.2, 0.26],
+          shininess: 32.0
+        });
+
+        const spriteBatch = gfx.createInstancedBatch(quad, instMat, 2048);
+        const lineBatch = gfx.createLineBatch(assets.getShader(ShaderID.LINE_INSTANCED), 2048);
+
+        const pillars = [];
+        for (let i = 0; i < 16; i++) {
+          const angle = (i / 16) * Math.PI * 2;
+          const dist = 5.0 + (i % 2) * 2.2;
+          pillars.push(
+            gfx.createTransform2D()
+              .setPosition(Math.cos(angle) * dist, Math.sin(angle) * dist, 0.1)
+              .setScale(0.75, 0.75)
+              .setRotation(angle)
+          );
+        }
+
+        // Pre-allocated zero-GC draw commands & packed Uint32 colors
+        const tileCmd = { x: 0, y: 0, z: -0.1, scale: 1.1, color: 0xffffffff };
+        const colorEven = Color.toUint32(0.16, 0.176, 0.208, 1.0);
+        const colorOdd  = Color.toUint32(0.21, 0.231, 0.273, 1.0);
+        const pillarCmd = { transform: null, color: Color.hexToUint32("#59bff2") };
+
+        gfx.loop((dt, t) => {
+          if (input.wheelDelta) {
+            camera.setZoom(Math.max(14.0, Math.min(95.0, camera.zoom - input.wheelDelta * 0.03)));
+          }
+
+          const lx = Math.cos(t * 0.9) * 3.0;
+          const ly = Math.sin(t * 0.9) * 3.0;
+          light.setPosition(lx, ly, 0.8);
+
+          // 625 floor tiles via zero-GC batch.draw(cmd)
+          for (let gx = -12; gx <= 12; gx++) {
+            for (let gy = -12; gy <= 12; gy++) {
+              tileCmd.x = gx * 1.15;
+              tileCmd.y = gy * 1.15;
+              tileCmd.color = ((gx + gy) & 1) === 0 ? colorEven : colorOdd;
+              spriteBatch.draw(tileCmd);
+            }
+          }
+
+          // Light marker via concise drawSprite(...)
+          spriteBatch.drawSprite(lx, ly, t * 2.0, 0.45, Color.U32_YELLOW);
+
+          // Rotating Transform2D pillars + 1D polar shadows + thick/dashed SDF lines
+          shadow1D.clear();
+          for (let i = 0; i < pillars.length; i++) {
+            const p = pillars[i];
+            p.rotate(dt * 0.8);
+
+            pillarCmd.transform = p;
+            spriteBatch.draw(pillarCmd);
+            shadow1D.submitBox(p.getModelMatrix(), 0.375, 0.375);
+
+            const px = p.position.get(0);
+            const py = p.position.get(1);
+
+            lineBatch.draw(lx, ly, px, py, 1.75, 0.3, 0.85, 1.0, 0.6, 0.55);
+
+            const next = pillars[(i + 1) % pillars.length];
+            lineBatch.draw(
+              px, py,
+              next.position.get(0), next.position.get(1),
+              3.0, 0.95, 0.45, 0.35, 0.9, 0.0
+            );
+          }
+        }, camera);
+        return;
+      }
+
+      // ======================================================================
+      // MODE 7: MULTI-LAYER ROUTING (3D HDR BLOOM + UN-BLOOMED HUD PLOT2D)
+      // ======================================================================
+      if (mode === "multilayer") {
+        descEl.textContent = "Layer 0 renders a glowing 3D cube with HDR Bloom; Layer 1 renders a crisp, un-bloomed live Plot2D in PassID.HUD.";
+        statusEl.textContent = "Notice the HUD Plot2D stays razor-sharp with zero bloom bleed";
+
+        gfx.createBloomPass({ threshold: 0.9, softKnee: 0.4, intensity: 1.35, blurPasses: 3 });
+
+        const worldCam = gfx.createCamera();
+        worldCam.clearColor = new Float32Array([0.05, 0.06, 0.09, 1.0]);
+        worldCam.lookAt(new Vec3(3.4, -3.4, 2.5), new Vec3(0, 0, 0));
+
+        const hudCam = gfx.createCamera2D({ origin: CameraOrigin.BOTTOM_LEFT });
+
+        gfx.setRenderLayer([
+          { passes: [PassID.OPAQUE], camera: worldCam, postProcess: true },
+          { passes: [PassID.HUD],    camera: hudCam,   postProcess: false }
+        ]);
+
+        gfx.addDirectionalLight({ direction: [0.5, 0.8, -0.6], color: [1.0, 0.95, 0.9, 1.2] });
+
+        const cubeMat = gfx.createMaterial(gfx.shaders.lit, PassID.OPAQUE, {
+          [Uniform.COLOR]: new Float32Array([3.2, 1.0, 0.25, 1.0]), // Super-HDR triggers Bloom
+          [Uniform.AMBIENT]: new Float32Array([0.25, 0.12, 0.05]),
+          [Uniform.SHININESS]: 32.0
+        });
+        const cubeTr = gfx.createTransform3D();
+
+        const plot = gfx.createPlot2D({
+          bounds: { x: 24, y: 24, w: 360, h: 170 },
+          autoScrollX: true,
+          xWindow: 10.0
+        });
+        plot.setYRange(-1.2, 1.2);
+        const curve = new Curve(gfx, "t", "val", 0, "Oscillation", 512).setColor(...Color.CYAN);
+        plot.addCurve(curve);
+
+        gfx.loop((dt, t) => {
+          const val = Math.sin(t * 2.2);
+          cubeTr.setPosition(0, 0, val * 0.45).setRotation(t * 0.9, zAxis);
+          gfx.submit(gfx.primitives.cube, cubeMat, cubeTr);
+
+          curve.pushPoint(t, val);
+          plot.update();
+          plot.submit();
+        }, worldCam);
+      }
+    }
+
+    selectEl.addEventListener("change", () => launchMode(selectEl.value));
+    await launchMode(selectEl.value);
+  </script>
+</body>
+</html>

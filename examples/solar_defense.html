@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Penelope Engine — Solar Core Defense (Express + 1D Shadows + Marching Squares)</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    body {
+      margin: 0; overflow: hidden; background: #07090e; color: #eef2fa;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+    #hud {
+      position: fixed; top: 14px; left: 14px; padding: 12px 16px;
+      background: rgba(8, 11, 18, 0.82); border: 1px solid #2b3548;
+      border-radius: 6px; line-height: 1.55; pointer-events: none;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    #hud b { color: #ffcf5c; }
+    #hud .sub { color: #8c9bb5; font-size: 12px; margin-top: 4px; }
+    #banner {
+      position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+      background: rgba(5, 7, 12, 0.72); backdrop-filter: blur(4px);
+    }
+    #banner.show { display: flex; }
+    .card {
+      text-align: center; padding: 28px 36px; background: #0e131f;
+      border: 1px solid #394863; border-radius: 8px;
+    }
+    .card h1 { margin: 0 0 8px; font-size: 24px; color: #ff6b6b; }
+    .card p { margin: 0 0 18px; color: #b7c4db; }
+    button {
+      padding: 10px 20px; font: inherit; font-weight: bold; cursor: pointer;
+      background: #ffcf5c; color: #0a0d14; border: none; border-radius: 4px;
+    }
+    button:hover { background: #ffe08a; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div><b>SOLAR CORE DEFENSE</b> &nbsp;|&nbsp; Wave <span id="wave">1</span></div>
+    <div>Core Integrity: <b id="hp">100%</b> &nbsp;|&nbsp; Score: <b id="score">0</b> &nbsp;|&nbsp; Charge: <b id="ammo">100%</b></div>
+    <div class="sub">
+      <b>WASD / Arrows</b>: Move Pilot &nbsp;|&nbsp; <b>Mouse</b>: Aim Torch &nbsp;|&nbsp; <b>LMB</b>: Pulse Blaster &nbsp;|&nbsp; <b>RMB</b>: Carve / Repair Terrain
+    </div>
+  </div>
+
+  <div id="banner">
+    <div class="card">
+      <h1>CORE BREACHED</h1>
+      <p id="final-stats">Final Score: 0</p>
+      <button id="restart-btn">Restart Mission</button>
+    </div>
+  </div>
+
+  <canvas id="gl-canvas"></canvas>
+
+  <script type="module">
+    import { Penelope, PnlpConfig, KeyCode, MouseButton, PassID, UniformType } from "../Penelope.js";
+    import { DeformableTerrain, MarchingSquares } from "../src/cad/MarchingSquares.js";
+    import { Vec3 } from "../src/core/Math/Vec.js";
+
+    const waveEl = document.getElementById("wave");
+    const hpEl = document.getElementById("hp");
+    const scoreEl = document.getElementById("score");
+    const ammoEl = document.getElementById("ammo");
+    const bannerEl = document.getElementById("banner");
+    const finalStatsEl = document.getElementById("final-stats");
+    const restartBtn = document.getElementById("restart-btn");
+
+    // 1. Initialize Penelope in Express Mode + HDR Bloom + 1D Polar Shadows
+    const cfg = new PnlpConfig();
+    cfg.debug = false;
+    const gfx = new Penelope("#gl-canvas", cfg);
+    const input = gfx.createInput();
+    const bloom = gfx.createBloomPass({ threshold: 1.05, softKnee: 0.5, intensity: 0.75, blurPasses: 3 });
+    const shadow1D = gfx.createShadow1D(8, 512);
+
+    // 2. Top-down 2.5D Camera (Z-up)
+    const camera = gfx.createCamera();
+    camera.setPerspective(45.0, 0.5, 60.0);
+    camera.lookAt(new Vec3(0, -11.5, 13.5), new Vec3(0, -0.4, 0));
+
+    // 3. Lighting: Ambient moonlight + Player Torch (Spot) + Central Reactor (Point)
+    gfx.addDirectionalLight({
+      direction: [0.3, 0.6, -1.0],
+      color: [0.22, 0.3, 0.48, 0.55]
+    });
+
+    const coreLight = gfx.addPointLight({
+      position: [0, 0, 0.55],
+      color: [0.25, 0.85, 1.0, 5.5],
+      radius: 9.5,
+      castShadow: true,
+      shadowBias: 0.06,
+      shadowSoftness: 1.4
+    });
+
+    const torchLight = gfx.addSpotLight({
+      position: [0, -2.2, 0.6],
+      direction: [0, 1, -0.05],
+      coneAngles: [18, 34],
+      color: [1.0, 0.82, 0.45, 7.5],
+      radius: 13.0,
+      castShadow: true,
+      shadowBias: 0.05,
+      shadowSoftness: 1.2
+    });
+
+    // 4. Arena Floor & Central Reactor Core (using Express Mode primitives)
+    const floor = gfx.addQuad({
+      pos: [0, 0, -0.02],
+      scale: 22.0,
+      color: [0.16, 0.19, 0.25, 1.0],
+      shininess: 18.0
+    });
+
+    const coreBase = gfx.addCircle({
+      pos: [0, 0, 0.02],
+      scale: 1.5,
+      color: [0.15, 0.35, 0.45, 1.0]
+    });
+
+    const coreCrystal = gfx.addCube({
+      pos: [0, 0, 0.55],
+      scale: 0.75,
+      lit: false,
+      color: [0.4, 1.4, 1.8, 1.0] // HDR > 1.0 triggers bloom
+    });
+
+    // 5. Deformable Marching Squares Destructible Rock Ring
+    const NX = 56, NY = 56;
+    const MIN_X = -8.5, MAX_X = 8.5, MIN_Y = -8.5, MAX_Y = 8.5;
+    const gridData = new Float32Array(NX * NY);
+    const terrain = new DeformableTerrain(gridData, MIN_X, MAX_X, MIN_Y, MAX_Y, NX, NY);
+    terrain.threshold = 0.5;
+    terrain.z = 0.25;
+
+    const wallMat = gfx.createMaterial(gfx.shaders.lit, {
+      u_color: [0.38, 0.42, 0.52, 1.0],
+      u_ambient: [0.06, 0.07, 0.1],
+      u_shininess: 24.0
+    });
+    const rimMat = gfx.createMaterial(gfx.shaders.unlit, {
+      u_color: [0.65, 0.82, 1.05, 1.0]
+    });
+    const wallModel = gfx.createTransform3D().getModelMatrix();
+
+    function resetTerrain() {
+      for (let j = 0; j < NY; j++) {
+        const wy = MIN_Y + (j / (NY - 1)) * (MAX_Y - MIN_Y);
+        for (let i = 0; i < NX; i++) {
+          const wx = MIN_X + (i / (NX - 1)) * (MAX_X - MIN_X);
+          const r = Math.hypot(wx, wy);
+          const ang = Math.atan2(wy, wx);
+          // Protective broken asteroid ring around core (radius 3.4 .. 5.2 with 4 tactical gaps)
+          const gap = Math.cos(ang * 4.0);
+          const inRing = r > 3.3 && r < 5.1 && gap < 0.55;
+          // Plus outer pillars
+          const pillar = Math.sin(wx * 0.85) * Math.cos(wy * 0.85) > 0.62 && r > 5.6 && r < 7.8;
+          terrain.setValue(i, j, (inRing || pillar) ? 1.0 : 0.0);
+        }
+      }
+      terrain.update(gfx);
+      if (terrain.edgeMesh) terrain.edgeMesh.drawStyle = gfx.gl.LINES;
+    }
+
+    function paintTerrain(wx, wy, radius, value) {
+      const dx = (MAX_X - MIN_X) / (NX - 1);
+      const dy = (MAX_Y - MIN_Y) / (NY - 1);
+      const i0 = Math.max(1, Math.floor((wx - radius - MIN_X) / dx));
+      const i1 = Math.min(NX - 2, Math.ceil((wx + radius - MIN_X) / dx));
+      const j0 = Math.max(1, Math.floor((wy - radius - MIN_Y) / dy));
+      const j1 = Math.min(NY - 2, Math.ceil((wy + radius - MIN_Y) / dy));
+      const r2 = radius * radius;
+      let changed = false;
+
+      for (let j = j0; j <= j1; j++) {
+        const py = MIN_Y + j * dy;
+        for (let i = i0; i <= i1; i++) {
+          const px = MIN_X + i * dx;
+          const d2 = (px - wx) * (px - wx) + (py - wy) * (py - wy);
+          if (d2 <= r2) {
+            terrain.setValue(i, j, value);
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        terrain.update(gfx);
+        if (terrain.edgeMesh) terrain.edgeMesh.drawStyle = gfx.gl.LINES;
+      }
+    }
+
+    // 6. Player Pilot + Dynamic Entity Pools (Projectiles, Stalkers, Sparks)
+    const player = gfx.addCube({
+      pos: [0, -2.1, 0.35],
+      scale: [0.55, 0.55, 0.55],
+      color: [0.95, 0.78, 0.32, 1.0]
+    });
+    const aimCursor = gfx.addCircle({
+      pos: [0, 0, 0.03],
+      scale: 0.35,
+      lit: false,
+      color: [1.2, 0.9, 0.35, 1.0]
+    });
+
+    const bullets = [];
+    const enemies = [];
+    const sparks = [];
+
+    // Game State
+    let coreHp = 100;
+    let score = 0;
+    let wave = 1;
+    let charge = 100;
+    let fireCooldown = 0;
+    let spawnTimer = 1.0;
+    let gameOver = false;
+    let aimX = 0, aimY = 1;
+
+    function clearDynamicEntities() {
+      for (const b of bullets) b.entity.destroy();
+      for (const e of enemies) e.entity.destroy();
+      for (const s of sparks) s.entity.destroy();
+      bullets.length = 0;
+      enemies.length = 0;
+      sparks.length = 0;
+    }
+
+    function resetGame() {
+      clearDynamicEntities();
+      resetTerrain();
+      coreHp = 100;
+      score = 0;
+      wave = 1;
+      charge = 100;
+      fireCooldown = 0;
+      spawnTimer = 0.8;
+      gameOver = false;
+      player.setPosition(0, -2.1, 0.35);
+      bannerEl.classList.remove("show");
+      updateHud();
+    }
+
+    function updateHud() {
+      waveEl.textContent = wave;
+      hpEl.textContent = `${Math.max(0, Math.ceil(coreHp))}%`;
+      scoreEl.textContent = score;
+      ammoEl.textContent = `${Math.floor(charge)}%`;
+    }
+
+    restartBtn.addEventListener("click", resetGame);
+
+    function spawnSparks(x, y, z, color, count = 6) {
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 1.8 + Math.random() * 3.5;
+        const ent = gfx.addCube({
+          pos: [x, y, z],
+          scale: 0.14,
+          lit: false,
+          color
+        });
+        sparks.push({
+          entity: ent,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          vz: 1.5 + Math.random() * 2.0,
+          life: 0.35 + Math.random() * 0.2
+        });
+      }
+    }
+
+    function spawnEnemy() {
+      const ang = Math.random() * Math.PI * 2;
+      const r = 8.4;
+      const x = Math.cos(ang) * r;
+      const y = Math.sin(ang) * r;
+      const fast = Math.random() < Math.min(0.45, wave * 0.08);
+      const ent = gfx.addCube({
+        pos: [x, y, 0.32],
+        scale: fast ? 0.44 : 0.62,
+        color: fast ? [1.3, 0.28, 0.55, 1.0] : [0.95, 0.25, 0.22, 1.0]
+      });
+      enemies.push({
+        entity: ent,
+        hp: fast ? 1 : 2 + Math.floor(wave / 3),
+        speed: (fast ? 2.5 : 1.45) + wave * 0.08,
+        radius: fast ? 0.25 : 0.34
+      });
+    }
+
+    function raycastZPlane(screenX, screenY) {
+      const ray = camera.screenToWorld(screenX, screenY, gfx.canvas.clientHeight);
+      if (Math.abs(ray.direction[2]) < 1e-5) return;
+      const t = (0.25 - ray.origin[2]) / ray.direction[2];
+      if (t > 0) {
+        aimX = ray.origin[0] + ray.direction[0] * t;
+        aimY = ray.origin[1] + ray.direction[1] * t;
+      }
+    }
+
+    resetGame();
+
+    // 7. Main Game Loop (Express Mode + Custom Terrain & Shadow1D Submission)
+    gfx.loop((dt, t) => {
+      const clampedDt = Math.min(dt, 0.05);
+      coreCrystal.rotateZ(clampedDt * 1.6);
+      coreCrystal.z = 0.55 + Math.sin(t * 3.0) * 0.08;
+
+      if (!gameOver) {
+        // Aim on Z = 0.25 gameplay plane
+        raycastZPlane(input.mX, input.mY);
+        aimCursor.setPosition(aimX, aimY, 0.03);
+
+        // Pilot movement (Z-up XY plane)
+        let mx = 0, my = 0;
+        if (input.isKeyDown(KeyCode.KeyW) || input.isKeyDown(KeyCode.ArrowUp)) my += 1;
+        if (input.isKeyDown(KeyCode.KeyS) || input.isKeyDown(KeyCode.ArrowDown)) my -= 1;
+        if (input.isKeyDown(KeyCode.KeyA) || input.isKeyDown(KeyCode.ArrowLeft)) mx -= 1;
+        if (input.isKeyDown(KeyCode.KeyD) || input.isKeyDown(KeyCode.ArrowRight)) mx += 1;
+
+        const mLen = Math.hypot(mx, my);
+        if (mLen > 0) {
+          const moveSpeed = 5.2;
+          const nx = player.x + (mx / mLen) * moveSpeed * clampedDt;
+          const ny = player.y + (my / mLen) * moveSpeed * clampedDt;
+          // Slide against Marching Squares terrain walls & keep outside core
+          const distCore = Math.hypot(nx, ny);
+          if (distCore > 1.05 && Math.abs(nx) < 8.0 && Math.abs(ny) < 8.0) {
+            if (terrain.sample(nx, player.y) < terrain.threshold) player.x = nx;
+            if (terrain.sample(player.x, ny) < terrain.threshold) player.y = ny;
+          }
+        }
+
+        // Update Torch Spotlight & Player Facing
+        const dx = aimX - player.x;
+        const dy = aimY - player.y;
+        const aimAngle = Math.atan2(dy, dx);
+        player.transform.setRotation(aimAngle, new Vec3(0, 0, 1));
+        torchLight.setPosition(player.x, player.y, 0.65);
+        torchLight.setDirection(Math.cos(aimAngle), Math.sin(aimAngle), -0.06);
+
+        // Recharge energy
+        charge = Math.min(100, charge + 28 * clampedDt);
+        fireCooldown = Math.max(0, fireCooldown - clampedDt);
+
+        // LMB: Fire HDR Pulse Bolt
+        if (input.isMouseDown(MouseButton.LEFT) && fireCooldown <= 0 && charge >= 12) {
+          charge -= 12;
+          fireCooldown = 0.14;
+          const bx = player.x + Math.cos(aimAngle) * 0.45;
+          const by = player.y + Math.sin(aimAngle) * 0.45;
+          const bEnt = gfx.addCircle({
+            pos: [bx, by, 0.32],
+            scale: 0.24,
+            lit: false,
+            color: [1.6, 1.25, 0.45, 1.0] // HDR glow
+          });
+          bullets.push({
+            entity: bEnt,
+            vx: Math.cos(aimAngle) * 13.5,
+            vy: Math.sin(aimAngle) * 13.5,
+            life: 1.1
+          });
+        }
+
+        // RMB: Carve or Build Deformable Terrain Barrier
+        if (input.wasMousePressed(MouseButton.RIGHT) && charge >= 20) {
+          const distAimCore = Math.hypot(aimX, aimY);
+          if (distAimCore > 1.6 && distAimCore < 8.0) {
+            charge -= 20;
+            const currentlySolid = terrain.sample(aimX, aimY) >= terrain.threshold;
+            paintTerrain(aimX, aimY, 0.72, currentlySolid ? 0.0 : 1.0);
+            spawnSparks(aimX, aimY, 0.35, currentlySolid ? [1.2, 0.7, 0.3, 1] : [0.4, 1.1, 1.4, 1], 8);
+          }
+        }
+
+        // Update Bullets (DDA Marching Squares raycast + enemy hit check)
+        for (let i = bullets.length - 1; i >= 0; i--) {
+          const b = bullets[i];
+          b.life -= clampedDt;
+          const stepX = b.vx * clampedDt;
+          const stepY = b.vy * clampedDt;
+          const stepLen = Math.hypot(stepX, stepY);
+
+          // Check terrain impact via MarchingSquares.raycast
+          const wallHit = stepLen > 1e-5
+            ? MarchingSquares.raycast(terrain, b.entity.x, b.entity.y, stepX / stepLen, stepY / stepLen, stepLen)
+            : null;
+
+          if (wallHit) {
+            // Blast small crater into terrain
+            paintTerrain(wallHit.x, wallHit.y, 0.42, 0.0);
+            spawnSparks(wallHit.x, wallHit.y, 0.3, [1.4, 0.85, 0.35, 1], 5);
+            b.entity.destroy();
+            bullets.splice(i, 1);
+            continue;
+          }
+
+          b.entity.x += stepX;
+          b.entity.y += stepY;
+
+          let hitEnemy = false;
+          for (let j = enemies.length - 1; j >= 0; j--) {
+            const e = enemies[j];
+            if (Math.hypot(b.entity.x - e.entity.x, b.entity.y - e.entity.y) < e.radius + 0.16) {
+              e.hp -= 1;
+              hitEnemy = true;
+              spawnSparks(b.entity.x, b.entity.y, 0.35, [1.5, 0.4, 0.4, 1], 6);
+              if (e.hp <= 0) {
+                score += 100;
+                wave = 1 + Math.floor(score / 800);
+                e.entity.destroy();
+                enemies.splice(j, 1);
+              }
+              break;
+            }
+          }
+
+          if (hitEnemy || b.life <= 0) {
+            b.entity.destroy();
+            bullets.splice(i, 1);
+          }
+        }
+
+        // Spawn Enemies
+        spawnTimer -= clampedDt;
+        if (spawnTimer <= 0) {
+          spawnEnemy();
+          spawnTimer = Math.max(0.45, 1.85 - wave * 0.14);
+        }
+
+        // Update Enemies (seek core, chew through destructible terrain walls)
+        for (let i = enemies.length - 1; i >= 0; i--) {
+          const e = enemies[i];
+          e.entity.rotateZ(clampedDt * 2.4);
+          const toCoreX = -e.entity.x;
+          const toCoreY = -e.entity.y;
+          const dist = Math.hypot(toCoreX, toCoreY);
+
+          if (dist < 0.9) {
+            coreHp -= 15;
+            spawnSparks(e.entity.x, e.entity.y, 0.4, [0.4, 1.4, 1.8, 1], 10);
+            e.entity.destroy();
+            enemies.splice(i, 1);
+            if (coreHp <= 0) {
+              gameOver = true;
+              finalStatsEl.textContent = `Wave Reached: ${wave} | Final Score: ${score}`;
+              bannerEl.classList.add("show");
+            }
+            continue;
+          }
+
+          const dirX = toCoreX / dist;
+          const dirY = toCoreY / dist;
+          const nextX = e.entity.x + dirX * e.speed * clampedDt;
+          const nextY = e.entity.y + dirY * e.speed * clampedDt;
+
+          if (terrain.sample(nextX, nextY) >= terrain.threshold) {
+            // Enemy gnaws through terrain wall slowly
+            if (Math.random() < clampedDt * 2.5) {
+              paintTerrain(nextX, nextY, 0.38, 0.0);
+              spawnSparks(nextX, nextY, 0.25, [0.9, 0.5, 0.3, 1], 2);
+            }
+          } else {
+            e.entity.x = nextX;
+            e.entity.y = nextY;
+          }
+        }
+
+        updateHud();
+      }
+
+      // Update Sparks
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i];
+        s.life -= clampedDt;
+        s.vz -= 9.8 * clampedDt;
+        s.entity.x += s.vx * clampedDt;
+        s.entity.y += s.vy * clampedDt;
+        s.entity.z = Math.max(0.02, s.entity.z + s.vz * clampedDt);
+        if (s.life <= 0) {
+          s.entity.destroy();
+          sparks.splice(i, 1);
+        }
+      }
+
+      // 8. Feed 1D Polar Shadows (Marching Squares Wall Contours + Entities)
+      shadow1D.clear();
+      MarchingSquares.submitShadows(shadow1D, terrain, "gpu");
+      shadow1D.addCircleShadow(player.x, player.y, 0.28);
+      for (const e of enemies) {
+        shadow1D.addCircleShadow(e.entity.x, e.entity.y, e.radius * 0.85);
+      }
+
+      // 9. Submit Deformable Terrain Cap & Contour + Express Entities
+      if (terrain.areaMesh && terrain.areaMesh.count > 0) {
+        gfx.submit(terrain.areaMesh, wallMat, wallModel);
+      }
+      if (terrain.edgeMesh && terrain.edgeMesh.count > 0) {
+        gfx.submit(terrain.edgeMesh, rimMat, wallModel);
+      }
+      gfx.submitEntities();
+    }, camera);
+  </script>
+</body>
+</html>
