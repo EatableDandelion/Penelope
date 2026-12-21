@@ -35,55 +35,53 @@ Built on a right-handed **Z-up** coordinate system (`+X` forward, `+Y` left, `+Z
 
 ```text
 Penelope/
-├── Penelope.js            # Main engine facade & unified resource lifecycle
-├── Constants.js           # Frozen enums (ShaderID, ShaderFlag, Uniform, AttribLoc, CameraOrigin)
-├── Renderer.js            # Forward/Deferred queue, UBO uploads, multi-layer viewport routing
-├── Camera.js              # 3D Camera & 2D Camera2D
-├── CamController.js       # Orbit / Pan / Zoom controller + AxisView presets
-├── Transform.js           # 3D Transform (Z-up) & fast complex-number Transform2D
-├── Mesh.js                # VAO/VBO/IBO wrapper, tangent computation, instanced attributes
-├── Geometry2D.js          # Quad, Circle, Ring, Polygon, and Grid builders
-├── Material.js            # Material, UniformList, GlobalUBO (binding 0)
-├── Shader.js              # GLSL ES 3.00 compiler, #include & #define preprocessor
-├── Texture.js             # WebGL2 Texture & TextureDesc presets
-├── RenderTarget.js        # Offscreen FBO wrapper
-├── GBuffer.js             # Deferred MRT G-Buffer
-├── Light.js               # Directional, Point, Spot lights & LightUBO (binding 1)
-├── Shadow1D.js            # Layer 1 CPU + Layer 2 GPU 1D polar shadow atlases
-├── PostProcess.js         # HDR framebuffer chain & ACES tone mapping
-├── BloomPass.js           # Threshold + Kawase/Gaussian HDR bloom
-├── Picker.js              # Offscreen 24-bit color-ID GPUPicker
-├── InstancedBatch.js      # Zero-GC instanced mesh/sprite batcher
-├── LineBatch.js           # Screen-space thick & dashed SDF line batcher
-├── DebugDraw.js           # Immediate-mode 3D wireframe & gizmo batcher
-├── MarchingSquares.js     # Deformable 2D/2.5D scalar terrain & raycasting
-├── Plot2D.js              # HUD 2D plotter & streaming Curve ring buffers
-├── Color.js               # Zero-GC color presets, hex conversion, Uint32 packing & colormaps
-├── Input.js               # Physical KeyCode, MouseButton & wheel polling
-├── AssetManager.js        # Parallel .vs/.fs/.obj/image loader & shader variant cache
-├── Express.js             # Zero-asset quick-prototyping API
-├── GLDebug.js             # WebGL2 proxy error & NaN/Infinity checker
-├── Shaders/               # Built-in GLSL ES 3.00 vertex/fragment shaders & includes
+├── Penelope.js                 # Unified barrel entry point & main engine facade
+├── runTest.sh                  # Static ES import/shader validator & local HTTP test runner
+├── LICENSE                     # MIT License
+├── src/
+│   ├── core/                   # Math, Transforms, Camera, Camera2D, Input, Color, AssetManager, Constants
+│   ├── render/                 # Renderer, Mesh, Shader, Material, Texture, RenderTarget, InstancedBatch, LineBatch, DebugDraw, GLDebug
+│   ├── pipelines/              # Forward/Deferred rendering passes, GBuffer, Light, Shadow1D, PostProcess, BloomPass, Picker
+│   ├── cad/                    # CamController, Geometry2D, MarchingSquares, CAD workspace utilities
+│   ├── plot/                   # Plot2D & streaming Curve ring buffers
+│   └── apps/                   # Express.js, PlotSimApp, Sim2DApp, Sim3DApp, NavalCadApp templates
+├── Shaders/                    # Built-in GLSL ES 3.00 vertex/fragment shaders & #include chunks
+├── Models/                     # Built-in 3D OBJ assets
+├── Textures/                   # Built-in texture assets
+├── examples/                   # Interactive feature demos & simulation templates
+├── tests/
+│   ├── runner.html             # Automated in-browser unit & iframe smoke test runner
+│   └── test.js                 # Math, color packing, define deduplication, scissor & disposal tests
 └── doc/
-    ├── API_GUIDE.md       # Complete developer API reference
-    └── ARCHITECTURE.md    # Frame execution pipeline & GPU resource ownership
+    ├── API_GUIDE.md            # Complete developer API reference
+    └── ARCHITECTURE.md         # Frame execution pipeline & GPU resource ownership
 ```
 
 ---
 
 ## Getting Started
 
-Because Penelope uses native ES Modules (`<script type="module">`), serve the root folder over HTTP:
+Penelope uses native ES Modules (`<script type="module">`) with zero build steps. `AssetManager.resolve(path)` automatically resolves relative asset paths (`Shaders/`, `Models/`, `Textures/`) from any subfolder depth.
+
+### Run Demos & Validation Tests
+
+Use the included `runTest.sh` script to run static ES import and `.vs`/`.fs` shader pair checks, start a local server on port `8000`, and launch any HTML file:
+
+```bash
+./runTest.sh tests/runner.html
+```
+
+Or serve the repository manually over HTTP:
 
 ```bash
 python3 -m http.server 8000
 ```
 
-Then open `http://127.0.0` in your browser to explore the 7 built-in regression and feature demos.
+Then open `http://localhost:8000/tests/runner.html` (or any demo under `examples/`) in your browser.
 
 ### Clean Imports via Import Map
 
-Add an `<script type="importmap">` in your HTML `<head>` so templates in any subfolder can import `"penelope"` cleanly:
+Add a `<script type="importmap">` in your HTML `<head>` so apps and demos in any subfolder can import `"penelope"` cleanly:
 
 ```html
 <script type="importmap">
@@ -101,6 +99,7 @@ Add an `<script type="importmap">` in your HTML `<head>` so templates in any sub
 ## Quick Examples
 
 ### 1. Express Mode (Zero External Assets)
+
 ```javascript
 import { Penelope, Color } from "penelope";
 
@@ -115,12 +114,13 @@ gfx.run((dt, t) => {
 ```
 
 ### 2. Simulation & CAD Application Templates
+
 Penelope includes ready-to-extend OOP base classes with fixed-timestep loops (`60 Hz`), `Space`/`R` pause/reset hotkeys, dynamic JS sliders (`ParameterBinder`), and un-bloomed HUD plots (`PlotPanel`):
 
-* **`PlotSimulationApp`** (`PlotSimApp.js`): Headless numerical/economic simulation runner with gnuplot-style auto-resizing `setMultiplot(rows, cols)`, axis labels, and legends.
-* **`Sim2DApp`** (`Sim2DApp.js`): Zoomable/pannable `Camera2D` world + `InstancedBatch` agents + SDF `LineBatch` + live HUD telemetry plot.
-* **`Sim3DApp`** (`Sim3DApp.js`): Interactive 3D orbit viewport with HDR Bloom + `DebugDraw` gizmos + crisp un-bloomed 2D HUD plot.
-* **`NavalCadApp`**: Multi-viewport orthographic (`XZ` Sheer, `XY` Plan) + 3D shaded hull CAD workspace with live hydrostatic `GZ(φ)` stability curves.
+* **`PlotSimulationApp`** (`src/apps/PlotSimApp.js`): Headless numerical/economic simulation runner with gnuplot-style auto-resizing `setMultiplot(rows, cols)`, axis labels, and legends.
+* **`Sim2DApp`** (`src/apps/Sim2DApp.js`): Zoomable/pannable `Camera2D` world + `InstancedBatch` agents + SDF `LineBatch` + live HUD telemetry plot.
+* **`Sim3DApp`** (`src/apps/Sim3DApp.js`): Interactive 3D orbit viewport with HDR Bloom + `DebugDraw` gizmos + crisp un-bloomed 2D HUD plot.
+* **`NavalCadApp`** (`src/apps/NavalCadApp.js`): Multi-viewport orthographic (`XZ` Sheer, `XY` Plan) + 3D shaded hull CAD workspace with live hydrostatic `GZ(φ)` stability curves.
 
 ---
 
