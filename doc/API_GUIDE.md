@@ -535,7 +535,7 @@ lineBatch.draw(0, 0, -4, 3, 1.75, 0.3, 0.85, 1.0, 0.7, 0.5);
 | **Camera Viewport vs. Pos** | `camera.screenX` / `screenY` / `width` / `height` define the WebGL viewport rect; `camera.x` / `y` / `z` read/write `camera.transform.position` |
 | **DebugDraw Circles** | Method is `drawCircleXY(cx, cy, z, radius, segs, r, g, b, a)` (not `drawCircle`) |
 | **Shadow1D Atlas Units** | `Shadow1D.bindUniforms` binds Layer 1 and Layer 2 to top-down units `MAX_COMBINED_TEXTURE_IMAGE_UNITS - 2` and `- 1` |
-| **GPUPicker Ordering & IDs** | Submit and call `picker.pick(...)` **before** submitting main frame meshes (`renderForward` flushes the queue); reserve ID `0` for background misses |
+| **GPUPicker Ordering & IDs** | Submit and call `picker.pick(...)` **before** submitting main frame meshes (`render` flushes the queue); reserve ID `0` for background misses |
 | **Named UBO Params** | `gfx.registerGlobalParameter("wind")` allocates a slot (`0..7`, `GlobalParam.TIME` is pre-registered at `0`); set via `gfx.setGlobalParameter("wind", val)` |
 | **Resource Lifecycle** | `gfx.destroy()` automatically destroys `post`, `shadow1D`, `debug`, `input`, `batches`, `gbuffer`, and everything in `gfx.managedResources` (`Mesh`, `Material`, `Shader`, `Texture`, `RenderTarget`, `Plot2D`, `GPUPicker`); call `assets.destroy()` separately |
 | **AttribLoc Layout** | `POSITION` (0), `NORMAL` (1), `TANGENT` (2), `UV` (3), `COLOR` (4), `INSTANCE_MODEL` (5..8), `INSTANCE_COLOR` (9), `INSTANCE_UV` (10), `CUSTOM_INSTANCE` (12..15) |

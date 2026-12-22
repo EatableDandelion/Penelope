@@ -22,6 +22,7 @@ import { Texture, TextureDesc, TextureFormat, TextureWrap, TextureFilter } from 
 import { RenderTarget } from './src/render/RenderTarget.js';
 import { InstancedBatch } from './src/render/InstancedBatch.js';
 import { LineBatch } from './src/render/LineBatch.js';
+import { TextBatch, TextAlignment } from './src/render/TextBatch.js';
 
 import { GBuffer } from './src/pipelines/GBuffer.js';
 import { PostPass, PostProcess, ShaderPass } from './src/pipelines/PostProcess.js';
@@ -38,7 +39,8 @@ export
   Shader, Mesh, AttribLoc, Light, LightType, LightUBO, DebugDraw,
   Geometry2D, Material, UniformList, UniformType, PassID, UBO,
   Transform, Transform2D, Camera, Camera2D, ProjectionType, Renderer, 
-  wrapGLDebug, assertFinite, InstancedBatch, LineBatch,
+  wrapGLDebug, assertFinite, 
+  InstancedBatch, LineBatch,TextBatch, TextAlignment,
   AssetManager, Input, KeyCode, MouseButton,
   CamController, AxisView, RenderTarget, GBuffer,
   Texture, TextureDesc, TextureFormat, TextureWrap, TextureFilter,
@@ -597,6 +599,17 @@ export class Penelope
   createLineBatch(lineShader, maxLines = 4096)
   {
     const batch = new LineBatch(this, lineShader, maxLines);
+    this.batches.push(batch);
+    return batch;
+  }
+
+  createTextBatch(options = {})
+  {
+    const assetMgr = options.assets ?? this.assets;
+    const shader = options.shader ?? (assetMgr ? assetMgr.getShader(ShaderID.TEXT_INSTANCED) : null);
+    if(!shader)
+      throw new Error("Penelope.createTextBatch: could not load shader");
+    const batch = new TextBatch(this, shader, options);
     this.batches.push(batch);
     return batch;
   }

@@ -134,7 +134,7 @@ All GPU resources created through `Penelope` (`gfx.createMesh`, `createMaterial`
 ## 5. Extension Hooks for Future Backlog Features
 
 1. **Deferred Instanced Light Volumes (`Renderer.js`):**
-   * Hook into `Renderer.renderDeferred()` right after the fullscreen lighting pass.
+   * Hook into `Renderer.render()` right after the fullscreen lighting pass.
    * Bind a unit sphere/cone `Mesh` with instanced `{ pos, radius, color }` attributes, set `gl.blendFunc(gl.ONE, gl.ONE)`, `gl.cullFace(gl.FRONT)`, and `gl.depthFunc(gl.GEQUAL)`.
 2. **Instanced `GPUPicker` (`Picker.js` + `Shaders/pick_id`):**
    * Load `ShaderID.PICK_ID` with `defines: ShaderFlag.INSTANCED` (`pick_id.vs` / `pick_id.fs` already read `a_instanceColor`).

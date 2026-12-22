@@ -9,6 +9,8 @@ import { TextureFormat, TextureWrap, TextureFilter } from './Texture.js';
 import { FULLSCREEN_VS } from '../pipelines/PostProcess.js';
 import { Camera } from './Camera.js';
 import { Vec3 } from '../core/Math/Vec.js';
+import { ForwardPipeline } from '../pipelines/ForwardPipeline.js';
+import { DeferredPipeline } from '../pipelines/DeferredPipeline.js';
 
 
 
@@ -22,11 +24,7 @@ export class Renderer
     this.lights = [];
 
     this.invViewProj = new Mat44();
-    this.deferredLocs = { shaderID: -1,
-                          u_gAlbedo: null,
-                          u_gNormal: null,
-                          u_gDepth: null,
-                          u_ambient: null }
+
 
     this.ambientColor = new Float32Array([0.08, 0.08, 0.10]);
 
@@ -36,12 +34,15 @@ export class Renderer
     for (let i = 0; i < initialCapacity; i++) 
     {
       this.renderQueue[i] = { mesh: null, material: null, 
-                              model: null, uniformList: null };
+        model: null, uniformList: null };
     }
     this.count = 0;
-    
+
     this.bakeVAO = gl.createVertexArray();
     this.identityMat = new Mat44();
+
+    this.deferred = new DeferredPipeline(this);
+    this.forward = new ForwardPipeline(this);
   }
 
   addLight(light)
@@ -110,13 +111,13 @@ export class Renderer
     }
   }
 
-_matchesPass(passFilter, passID)
-{
-  if (passFilter === null || passFilter === undefined) return true;
-  if (passFilter instanceof Set) return passFilter.has(passID);
-  if (Array.isArray(passFilter)) return passFilter.includes(passID);
-  return passFilter === passID;
-}
+  _matchesPass(passFilter, passID)
+  {
+    if (passFilter === null || passFilter === undefined) return true;
+    if (passFilter instanceof Set) return passFilter.has(passID);
+    if (Array.isArray(passFilter)) return passFilter.includes(passID);
+    return passFilter === passID;
+  }
 
 
   drawPassRange(startIdx, endIdx, passFilter = null, gbuffer = null)
@@ -136,13 +137,13 @@ _matchesPass(passFilter, passID)
 
       // Chose shader
       let shader;
-      
+
       if(gbuffer !== null)
       {
         shader = (item.mesh.instanceCount > 0 && 
-                  gbuffer.instancedGBufferShader !== null) ?
-                  gbuffer.instancedGBufferShader :
-                  gbuffer.gbufferShader
+          gbuffer.instancedGBufferShader !== null) ?
+          gbuffer.instancedGBufferShader :
+          gbuffer.gbufferShader
       }
       else
       {
@@ -180,7 +181,7 @@ _matchesPass(passFilter, passID)
         shader.uploadModelUniforms(item.uniformList);
       }
 
-      
+
       shader.uploadModel(item.model ?? this.identityMat);
 
       // Draw
@@ -215,138 +216,66 @@ _matchesPass(passFilter, passID)
     }
   }
 
+  bindShadowUniforms(lightShader)
+  {
+    if(this.shadow1D) this.shadow1D.bindUniforms(lightShader);
+    else Shadow1D.unbindUniforms(this.gl, lightShader);
+  }
+
   render(camera, renderOpts)
   {
-    if(renderOpts.deferred)
-    {
-      this.renderDeferred(camera, 
-                          renderOpts.passFilter ?? null,
-                          renderOpts.gbuffer, 
-                          renderOpts.targetRenderTarget,
-                          renderOpts.keepQueue,
-                          renderOpts.clearTarget ?? true);
-    }
-    else
-    {
-      this.renderForward(camera, 
-                         renderOpts.passFilter ?? null,
-                         renderOpts.targetRenderTarget,
-                         renderOpts.keepQueue,
-                         renderOpts.clearTarget ?? true);
-    }
-  }
+    const opts = renderOpts ?? {};
+    const keepQueue = renderOpts.keepQueue ?? false;
+    const gbuffer = renderOpts.gbuffer ?? null;
+    const isDeferred = Boolean(renderOpts.deferred);
 
-
-  renderForward(camera, passFilter, targetRenderTarget = null, keepQueue = false, clearTarget = true) 
-  {
-    if(!camera || camera.width <= 0 || camera.height <= 0)
-    {
-      if(!keepQueue) this.clearRenderQueue();
-      return
-    }
-
-    const targetFboID = targetRenderTarget ? targetRenderTarget.fboID : null
-
-    this.uploadFrameUBOs(camera);
-    this.beginViewport(camera, targetFboID, clearTarget);
-    this.sortRenderQueue();
-    this.drawPassRange(0, this.count, passFilter);
-    this.endFrame(keepQueue);
-  }
-
-
-
-  renderDeferred(camera, passFilter, gbuffer, targetRenderTarget = null, 
-                 keepQueue = false, clearTarget = true)
-  {
-    if (!camera || !gbuffer || camera.width <= 0 || camera.height <= 0)
+    if (!camera || camera.width <= 0 || 
+        camera.height <= 0 || (isDeferred && !gbuffer))
     {
       if (!keepQueue) this.clearRenderQueue();
       return;
     }
 
-    const gl = this.gl;
+    const count = this.count;
+    const targetRenderTarget = renderOpts.targetRenderTarget;
     const targetFboID = targetRenderTarget ? targetRenderTarget.fboID : null;
-
+    const clearTarget = renderOpts.clearTarget ?? true;
+    const passFilter = renderOpts.passFilter ?? null;
 
     this.uploadFrameUBOs(camera);
     this.sortRenderQueue();
 
-    let geomStart = 0;
-    while (geomStart < this.count && this.renderQueue[geomStart].material.passID < PassID.OPAQUE)
+    if(isDeferred)
     {
-      geomStart++;
-    }
-
-    let forwardStart = geomStart;
-    while (forwardStart < this.count && this.renderQueue[forwardStart].material.passID <= PassID.CUTOUT)
-    {
-      forwardStart++;
-    }
-
-    const runDeferredStage = this._matchesPass(passFilter, PassID.OPAQUE) ||
-                         this._matchesPass(passFilter, PassID.CUTOUT);
-
-              
-
-    if(runDeferredStage)
-    {
-      gbuffer.resize(camera.width, camera.height);
-    
-      // STAGE 1: G-Buffer Geometry Pass (OPAQUE & CUTOUT)
-      gbuffer.beginGeometryPass();
-      gl.disable(gl.SCISSOR_TEST);
-      this.applyPassState(PassID.OPAQUE);
-      this.drawPassRange(geomStart, forwardStart, passFilter, gbuffer);
-
-
-      // STAGE 2: Target Clear + Background + Fullscreen Deferred Lighting + Depth Blit
-      this.beginViewport(camera, targetFboID, clearTarget);
-      this.drawPassRange(0, geomStart, passFilter);
-
-      const lightShader = gbuffer.lightingShader;
-      lightShader.bind();
-
-      if (this.deferredLocs.shaderID !== lightShader.id)
+      let geomStart = 0;
+      while (geomStart < count && this.renderQueue[geomStart].material.passID < PassID.OPAQUE)
       {
-        this.deferredLocs.shaderID  = lightShader.id;
-        this.deferredLocs.u_gAlbedo = lightShader.getUniformLocation("u_gAlbedo");
-        this.deferredLocs.u_gNormal = lightShader.getUniformLocation("u_gNormal");
-        this.deferredLocs.u_gDepth  = lightShader.getUniformLocation("u_gDepth");
-        this.deferredLocs.u_ambient = lightShader.getUniformLocation("u_ambient");
+        geomStart++;
       }
 
-      gbuffer.bindTextures(0);
+      let geomEnd = geomStart;
+      while (geomEnd < count && this.renderQueue[geomEnd].material.passID <= PassID.CUTOUT)
+      {
+        geomEnd++;
+      }
 
-      if(this.shadow1D) this.shadow1D.bindUniforms(lightShader);
-      else Shadow1D.unbindUniforms(this.gl, lightShader);
+      const runDeferredStage = this._matchesPass(passFilter, PassID.OPAQUE) || this._matchesPass(passFilter, PassID.CUTOUT);
 
-      if (this.deferredLocs.u_gAlbedo !== null) gl.uniform1i(this.deferredLocs.u_gAlbedo, 0);
-      if (this.deferredLocs.u_gNormal !== null) gl.uniform1i(this.deferredLocs.u_gNormal, 1);
-      if (this.deferredLocs.u_gDepth  !== null) gl.uniform1i(this.deferredLocs.u_gDepth, 2);
-      if (this.deferredLocs.u_ambient !== null) gl.uniform3fv(this.deferredLocs.u_ambient, this.ambientColor);
-
-      gl.enable(gl.DEPTH_TEST);
-      gl.depthFunc(gl.ALWAYS);
-      gl.depthMask(true);
-      gl.disable(gl.BLEND);
-
-      gl.bindVertexArray(gbuffer.emptyVAO);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.bindVertexArray(null);
-
-      gl.depthFunc(gl.LESS);
+      this.deferred.render(camera, passFilter, gbuffer, geomStart, 
+                           geomEnd, count, runDeferredStage, targetFboID, 
+                           clearTarget);
     }
     else
     {
-      this.beginViewport(camera, targetFboID, clearTarget);
-      this.drawPassRange(0, geomStart, passFilter);
+      this.forward.render(camera, passFilter, count, targetFboID, clearTarget);
     }
-
-    // STAGE 3: Forward Pass (TRANSPARENT & HUD)
-    this.drawPassRange(forwardStart, this.count, passFilter);
     this.endFrame(keepQueue);
   }
+
+
+
+
+
 
   applyPassState(passID)
   {
@@ -372,97 +301,100 @@ _matchesPass(passFilter, passID)
     }
   }
 
-bake(source, width = 512, height = 512, options = {})
-{
-  const gl = this.gl;
-  const isScene = Array.isArray(source);
-
-  const format   = options.format   ?? TextureFormat.RGBA8;
-  const wrap     = options.wrap     ?? (isScene ? TextureWrap.CLAMP_TO_EDGE : TextureWrap.REPEAT);
-  const filter   = options.filter   ?? TextureFilter.LINEAR_MIPMAP_LINEAR;
-  const mipmaps  = options.mipmaps  ?? (filter === TextureFilter.LINEAR_MIPMAP_LINEAR);
-  const hasDepth = options.hasDepth ?? isScene;
-
-  const rt = new RenderTarget(gl, width, height, [format], hasDepth);
-
-  if (isScene)
+  bake(source, width = 512, height = 512, options = {})
   {
-    const bounds = options.bounds ?? { minX: -1.0, maxX: 1.0, minY: -1.0, maxY: 1.0 };
-    const cx = (bounds.minX + bounds.maxX) * 0.5;
-    const cy = (bounds.minY + bounds.maxY) * 0.5;
-    const halfW = Math.max((bounds.maxX - bounds.minX) * 0.5, 1e-4);
-    const halfH = Math.max((bounds.maxY - bounds.minY) * 0.5, 1e-4);
-    const texAspect = width / height;
+    const gl = this.gl;
+    const isScene = Array.isArray(source);
 
-    const cam = new Camera(0, 0, width, height);
-    cam.setOrthographic(Math.max(halfH, halfW / texAspect), -50.0, 50.0);
-    cam.lookAt(new Vec3(cx, cy, 10.0), new Vec3(cx, cy, 0.0), new Vec3(0.0, 1.0, 0.0));
-    cam.clearColor = new Float32Array(options.clearColor ?? [0.0, 0.0, 0.0, 0.0]);
+    const format   = options.format   ?? TextureFormat.RGBA8;
+    const wrap     = options.wrap     ?? (isScene ? TextureWrap.CLAMP_TO_EDGE : TextureWrap.REPEAT);
+    const filter   = options.filter   ?? TextureFilter.LINEAR_MIPMAP_LINEAR;
+    const mipmaps  = options.mipmaps  ?? (filter === TextureFilter.LINEAR_MIPMAP_LINEAR);
+    const hasDepth = options.hasDepth ?? isScene;
 
-    const savedCount = this.count;
-    this.count = 0;
+    const rt = new RenderTarget(gl, width, height, [format], hasDepth);
 
-    for (let i = 0; i < source.length; i++)
+    if (isScene)
     {
-      const it = source[i];
-      this.submit(it.mesh, it.material, it.model ?? null, it.uniformList ?? null);
+      const bounds = options.bounds ?? { minX: -1.0, maxX: 1.0, minY: -1.0, maxY: 1.0 };
+      const cx = (bounds.minX + bounds.maxX) * 0.5;
+      const cy = (bounds.minY + bounds.maxY) * 0.5;
+      const halfW = Math.max((bounds.maxX - bounds.minX) * 0.5, 1e-4);
+      const halfH = Math.max((bounds.maxY - bounds.minY) * 0.5, 1e-4);
+      const texAspect = width / height;
+
+      const cam = new Camera(0, 0, width, height);
+      cam.setOrthographic(Math.max(halfH, halfW / texAspect), -50.0, 50.0);
+      cam.lookAt(new Vec3(cx, cy, 10.0), new Vec3(cx, cy, 0.0), new Vec3(0.0, 1.0, 0.0));
+      cam.clearColor = new Float32Array(options.clearColor ?? [0.0, 0.0, 0.0, 0.0]);
+
+      const savedCount = this.count;
+      this.count = 0;
+
+      for (let i = 0; i < source.length; i++)
+      {
+        const it = source[i];
+        this.submit(it.mesh, it.material, it.model ?? null, it.uniformList ?? null);
+      }
+
+      this.uploadFrameUBOs(cam);
+      this.sortRenderQueue();
+      this.forward.render(cam, null, this.count, rt.fboID, true);
+      this.endFrame(false);
+      this.count = savedCount;
+    }
+    else
+    {
+      const ownsShader = typeof source === "string";
+      const shader = ownsShader
+        ? new Shader(gl, FULLSCREEN_VS, source, this.lightUBO.maxLights)
+        : source;
+
+      rt.bind();
+      gl.viewport(0, 0, width, height);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.CULL_FACE);
+      gl.disable(gl.SCISSOR_TEST);
+
+      shader.bind();
+      if (options.uniforms) shader.uploadMaterial(options.uniforms);
+
+      gl.bindVertexArray(this.bakeVAO);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+      if (ownsShader) shader.destroy();
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.CULL_FACE);
     }
 
-    this.renderForward(cam, null, rt, false);
-    this.count = savedCount;
+    // Shared post-bake step: detach Texture, destroy FBO, apply wrap/filter/mipmaps
+    const tex = rt.colorTexture;
+    rt.colorTextures.length = 0;
+    rt.destroy();
+
+    tex.wrapS = wrap;
+    tex.wrapT = wrap;
+    tex.minFilter = filter;
+    tex.magFilter = (filter === TextureFilter.NEAREST) ? TextureFilter.NEAREST : TextureFilter.LINEAR;
+    tex.applySamplerParams();
+
+    if (mipmaps)
+    {
+      gl.bindTexture(gl.TEXTURE_2D, tex.texID);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+
+    return tex;
   }
-  else
+
+
+  bakeNormalFromHeight(heightTex, strength = 2.5, options = {})
   {
-    const ownsShader = typeof source === "string";
-    const shader = ownsShader
-      ? new Shader(gl, FULLSCREEN_VS, source, this.lightUBO.maxLights)
-      : source;
-
-    rt.bind();
-    gl.viewport(0, 0, width, height);
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.BLEND);
-    gl.disable(gl.CULL_FACE);
-    gl.disable(gl.SCISSOR_TEST);
-
-    shader.bind();
-    if (options.uniforms) shader.uploadMaterial(options.uniforms);
-
-    gl.bindVertexArray(this.bakeVAO);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindVertexArray(null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-
-    if (ownsShader) shader.destroy();
-    gl.enable(gl.DEPTH_TEST);
-    gl.enable(gl.CULL_FACE);
-  }
-
-  // Shared post-bake step: detach Texture, destroy FBO, apply wrap/filter/mipmaps
-  const tex = rt.colorTexture;
-  rt.colorTextures.length = 0;
-  rt.destroy();
-
-  tex.wrapS = wrap;
-  tex.wrapT = wrap;
-  tex.minFilter = filter;
-  tex.magFilter = (filter === TextureFilter.NEAREST) ? TextureFilter.NEAREST : TextureFilter.LINEAR;
-  tex.applySamplerParams();
-
-  if (mipmaps)
-  {
-    gl.bindTexture(gl.TEXTURE_2D, tex.texID);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-  }
-
-  return tex;
-}
-
-
-bakeNormalFromHeight(heightTex, strength = 2.5, options = {})
-{
-  const fs = `#version 300 es
+    const fs = `#version 300 es
   precision highp float;
   uniform sampler2D u_heightMap;
   uniform float u_strength;
@@ -481,13 +413,13 @@ bakeNormalFromHeight(heightTex, strength = 2.5, options = {})
     out_color = vec4(n * 0.5 + 0.5, 1.0);
   }`;
 
-  const uniforms = new Material(PassID.OPAQUE);
-  uniforms.addTexture("u_heightMap", heightTex);
-  uniforms.addUniform(UniformType.FLOAT, "u_strength", strength);
-  uniforms.addUniform(UniformType.VEC2, "u_texelSize", new Float32Array([1.0 / heightTex.width, 1.0 / heightTex.height]));
+    const uniforms = new Material(PassID.OPAQUE);
+    uniforms.addTexture("u_heightMap", heightTex);
+    uniforms.addUniform(UniformType.FLOAT, "u_strength", strength);
+    uniforms.addUniform(UniformType.VEC2, "u_texelSize", new Float32Array([1.0 / heightTex.width, 1.0 / heightTex.height]));
 
-  return this.bake(fs, heightTex.width, heightTex.height, { ...options, uniforms });
-}
+    return this.bake(fs, heightTex.width, heightTex.height, { ...options, uniforms });
+  }
 
 
   sortRenderQueue()

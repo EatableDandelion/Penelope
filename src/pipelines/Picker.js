@@ -61,7 +61,7 @@ export class GPUPicker {
     camera.clearColor = this._zeroClear;
     camera.setViewport(0, 0, this.rt.width, this.rt.height, 1.0);
 
-    this.gfx.renderer.renderForward(camera, null, this.rt, false);
+    this.gfx.renderer.render(camera, { targetRenderTarget: this.rt});
 
     camera.clearColor = prevClear;
     camera.setViewport(prevX, prevY, prevW, prevH, prevDpr);

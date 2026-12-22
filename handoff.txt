@@ -1,0 +1,56 @@
+# Session Handoff & Roadmap -- Penelope Engine (v1.0)
+
+## What Was Completed
+* **Version & Documentation Alignment (`v1.0`):**
+  * Rebranded the engine from `V34` to **`v1.0`** across `README.md`, `index.html`, and `doc/`.
+  * Converted `doc/ARCHITECTURE.md` diagrams to pure 7-bit ASCII so both local `python3 -m http.server` and GitHub Pages render them cleanly without UTF-8/Latin-1 mojibake.
+* **Live Demo Hub & Portfolio Integration:**
+  * Created root `Penelope/index.html` with a live Z-up Express Mode WebGL2 preview (`#hero-gl`) and cards for `examples/showcase.html`, `tests/runner.html`, `template/2DApp/`, `template/3DApp/`, `doc/API_GUIDE.md`, and `doc/ARCHITECTURE.md`.
+  * Updated `EatableDandelion.github.io/index.html` to link directly to `Penelope/index.html` and the GitHub repository.
+  * Enabled GitHub Pages hosting so both the portfolio and Penelope demo hub are live and crawlable for Google indexing.
+* **Template & Import Fixes:**
+  * Fixed `<script type="importmap">` placements and module specifiers across `template/2DApp/`, `template/3DApp/`, and `template/PlotApp/` (renamed `indexSim.html` -> `index.html`).
+  * Fixed stale `Math/Vec.js` import path in `src/apps/Sim3DApp.js` -> `../core/Math/Vec.js`.
+  * Verified zero broken imports or shader pairs via `python3 check.py` and pushed to `main` (`0b50654`).
+
+---
+
+## Optional Housekeeping
+* Update `README.md` to reference `run.sh` and `check.py` instead of `runTest.sh` (and replace any remaining `V34` strings with `v1.0`).
+* Add a `.nojekyll` file at the root of `Penelope` so GitHub Pages serves raw `.md` files directly without Jekyll processing.
+* Submit `eatabledandelion.github.io` in Google Search Console (URL prefix property + HTML meta verification tag) to trigger indexing of the portfolio and Penelope hub.
+
+---
+
+## Engineering Roadmap
+
+### Step 1: Split Forward & Deferred Pipelines (`src/pipelines/`)
+* **Goal:** Separate pass execution from `src/render/Renderer.js` into dedicated `ForwardPipeline.js` and `DeferredPipeline.js` modules.
+* **Why:** Prevents multi-viewport CAD apps running solely in forward mode from allocating unused `GBuffer` textures and VRAM.
+* **Key Tasks:**
+  * Keep `Renderer.js` as the shared orchestrator (`beginViewport`, UBO uploads, render queue sorting).
+  * Move forward pass bucket iteration (`BACKGROUND` -> `OPAQUE` -> `CUTOUT` -> `TRANSPARENT` -> `HUD`) into `src/pipelines/ForwardPipeline.js`.
+  * Move lazy `GBuffer` creation, MRT geometry pass, fullscreen lighting pass, depth blit, and disposal hooks into `src/pipelines/DeferredPipeline.js`.
+  * Export both from `Penelope.js` and validate with `python3 check.py` and `tests/runner.html`.
+
+### Step 2: GPU-Instanced `TextBatch` (`src/render/TextBatch.js`)
+* **Goal:** Render crisp, zero-allocation screen-space and world-space labels directly on the GPU.
+* **Why:** Replaces DOM text overlays for CAD dimensions, 3D gizmo callouts, and plot tick labels.
+* **Key Tasks:**
+  * Build an offscreen 2D canvas font atlas generator (ASCII `32-126` at `2x` DPR) storing glyph UV rects and advance metrics.
+  * Layer on top of `InstancedBatch` using a unit quad and per-instance anchor, glyph offset, size, UV rect, and packed `Uint32` RGBA color.
+  * Add `fwidth` alpha-edge smoothing in the fragment shader to keep glyphs crisp across zoom levels.
+
+### Step 3: Decouple `Plot2D` (`src/plot/Plot2D.js`)
+* **Goal:** Separate core WebGL2 plotting geometry (axes, grid lines, curves, ring buffers) from optional DOM axis/legend overlays.
+* **Why:** Allows plots to render purely inside WebGL viewports or offscreen render targets (or pair with `TextBatch`) without requiring DOM overlay containers.
+* **Key Tasks:**
+  * Make the DOM overlay container optional in `Plot2D` constructor options.
+  * Route tick and legend label rendering through either the DOM overlay adapter or `TextBatch` when running in pure-WebGL mode.
+  * Verify existing `PlotSimulationApp`, `Sim2DApp`, `Sim3DApp`, and `NavalCadApp` templates stay backward-compatible.
+
+---
+
+## How to Resume Next Session
+Paste **`src/render/Renderer.js`** (and **`src/pipelines/GBuffer.js`** if needed) and say **"Start Step 1"** to implement `ForwardPipeline.js` and `DeferredPipeline.js` against your existing class signatures.
+
