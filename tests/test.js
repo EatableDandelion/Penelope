@@ -137,7 +137,78 @@ const unitTests = [
       gfx.destroy();
       assert(gfx.managedResources.size === 0, "Managed GPU resources leaked on destroy()");
     }
+  },
+  
+    {
+    name: "Render: Plot2D Curves, Ticks, Labels & Pixel Readback",
+    async fn() {
+      const canvas = document.createElement("canvas");
+      canvas.width = 256; canvas.height = 160;
+      const cfg = new PnlpConfig();
+      cfg.debug = true;
+
+      const gfx = new Penelope(canvas, cfg);
+      const assets = new AssetManager(gfx);
+      await assets.loadShader(ShaderID.LINE_INSTANCED);
+      await assets.loadShader(ShaderID.TEXT_INSTANCED);
+      gfx.useAssets(assets);
+
+      const rt = gfx.createRenderTarget({
+        width: 256,
+        height: 160,
+        format: [TextureFormat.RGBA8],
+        depth: false
+      });
+
+      const cam2d = gfx.createCamera2D({ origin: CameraOrigin.BOTTOM_LEFT, clearColor: [0, 0, 0, 1] });
+      cam2d.setViewport(0, 0, 256, 160, 1);
+
+      const plot = gfx.createPlot2D();
+      plot.xScreenMin = 40;
+      plot.yScreenMin = 30;
+      plot.width = 180;
+      plot.height = 100;
+      plot.xScreenMax = plot.xScreenMin + plot.width;
+      plot.yScreenMax = plot.yScreenMin + plot.height;
+      plot.title = "Test Plot";
+
+      const curve = plot.addCurve("Wave", Color.RED);
+      curve.thickness = 4.0;
+
+      for (let i = 0; i <= 20; i++) {
+        const t = i * 0.1;
+        curve.addPoint(t, Math.sin(t * Math.PI));
+      }
+
+      plot.render();
+      for (let i = 0; i < gfx.batches.length; i++) gfx.batches[i].flush();
+      gfx.renderer.render(cam2d, { targetRenderTarget: rt });
+
+      // Verify both blue axes/ticks and red curve pixels rendered into RenderTarget
+      let redPixels = 0;
+      let bluePixels = 0;
+      for (let y = 10; y < 150; y++) {
+        for (let x = 20; x < 230; x++) {
+          const px = rt.readPixel(x, y);
+          if (px[0] > 180 && px[2] < 50) redPixels++;
+          if (px[2] > 180 && px[0] < 50) bluePixels++;
+        }
+      }
+
+
+      assert(bluePixels > 0, "Expected Plot2D blue axes/ticks to render");
+      assert(redPixels > 0, `axisPx=[${rt.readPixel(40, 30)}], curvePx=[${rt.readPixel(40, 80)}]`);
+
+
+
+
+
+
+      gfx.destroy();
+      assert(gfx.managedResources.size === 0, "Managed GPU resources leaked on destroy()");
+    }
   }
+
 
    
 ];

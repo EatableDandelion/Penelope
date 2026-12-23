@@ -553,6 +553,12 @@
         descEl.textContent = "Layer 0 renders a glowing 3D cube with HDR Bloom; Layer 1 renders a crisp, un-bloomed live Plot2D in PassID.HUD.";
         statusEl.textContent = "Notice the HUD Plot2D stays razor-sharp with zero bloom bleed";
 
+	await assets.loadAll({
+	  shaders: [ShaderID.LIT, ShaderID.LINE_INSTANCED, ShaderID.TEXT_INSTANCED],
+	  meshes: ["Models/cube.obj"]
+	});
+
+
         gfx.createBloomPass({ threshold: 0.9, softKnee: 0.4, intensity: 1.35, blurPasses: 3 });
 
         const worldCam = gfx.createCamera();
@@ -575,23 +581,17 @@
         });
         const cubeTr = gfx.createTransform3D();
 
-        const plot = gfx.createPlot2D({
-          bounds: { x: 24, y: 24, w: 360, h: 170 },
-          autoScrollX: true,
-          xWindow: 10.0
-        });
+        const plot = gfx.createPlot2D({x: 24, y: 24, width: 360, height: 170, xWindow: 10.0 });
         plot.setYRange(-1.2, 1.2);
-        const curve = new Curve(gfx, "t", "val", 0, "Oscillation", 512).setColor(...Color.CYAN);
-        plot.addCurve(curve);
+        const curve = plot.addCurve("Oscillation", Color.CYAN, 512);
 
         gfx.loop((dt, t) => {
           const val = Math.sin(t * 2.2);
           cubeTr.setPosition(0, 0, val * 0.45).setRotation(t * 0.9, zAxis);
           gfx.submit(gfx.primitives.cube, cubeMat, cubeTr);
 
-          curve.pushPoint(t, val);
-          plot.update();
-          plot.submit();
+          curve.addPoint(t, val);
+          plot.render();
         }, worldCam);
       }
     }

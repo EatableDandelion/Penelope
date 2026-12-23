@@ -558,9 +558,9 @@ export class Penelope
     return this.post;
   }
 
-  createPlot2D(x0OrOpts, y0, width, height, options)
+  createPlot2D(options = {})
   {
-    return this.trackResource(new Plot2D(this, x0OrOpts, y0, width, height, options));
+    return this.trackResource(new Plot2D(this, options));
   }
 
   createInput(target = this.canvas)
@@ -596,9 +596,14 @@ export class Penelope
     return batch;
   }
 
-  createLineBatch(lineShader, maxLines = 4096)
+  createLineBatch(options = {})
   {
-    const batch = new LineBatch(this, lineShader, maxLines);
+    const assetMgr = options.assets ?? this.assets;
+    const shader = options.shader ?? (assetMgr ? assetMgr.getShader(ShaderID.LINE_INSTANCED) : null);
+    if(!shader)
+      throw new Error("Penelope.createLineBatch: could not load shader");
+
+    const batch = new LineBatch(this, shader, options.maxLines ?? 4096);
     this.batches.push(batch);
     return batch;
   }

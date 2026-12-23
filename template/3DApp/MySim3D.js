@@ -19,22 +19,21 @@ export class MySim3D extends Sim3DApp {
   }
 
   onInit() {
-    const overlay = document.getElementById("plot-overlay");
-
     // 3D Scene Objects
     this.floor = this.gfx.addQuad({ pos: [0, 0, -1.5], scale: 8.0, color: Color.fromHex("#1e293b") });
     this.mass  = this.gfx.addCube({ pos: [this.x, this.y, this.z], scale: 0.45, color: [0.25, 1.5, 2.0, 1.0] });
 
     // Bottom-left Telemetry Plot
-    this.panel = this.createPanel(overlay, {
+    this.plot = this.createPlot({
       x: 56, y: 42, width: 380, height: 165,
       title: "3D Telemetry",
-      xLabel: "Time (s)",
-      yLabel: "Meters"
+      xTitle: "Time (s)",
+      yTitle: "Meters",
+      xWindow: 15.0
     });
-    this.panel.plot.setYRange(-2.5, 2.8);
-    this.curveR = this.panel.addCurve("Radius", Color.CYAN, 900);
-    this.curveZ = this.panel.addCurve("Height Z", Color.ORANGE, 900);
+    this.plot.setYRange(-2.5, 2.8);
+    this.curveR = this.plot.addCurve("Radius", Color.CYAN, 900);
+    this.curveZ = this.plot.addCurve("Height Z", Color.ORANGE, 900);
 
     // UI Sliders
     this.ui
@@ -51,8 +50,8 @@ export class MySim3D extends Sim3DApp {
     this.vx += ax * dt; this.vy += ay * dt; this.vz += az * dt;
     this.x += this.vx * dt; this.y += this.vy * dt; this.z += this.vz * dt;
 
-    this.curveR.pushPoint(simTime, Math.hypot(this.x, this.y, this.z));
-    this.curveZ.pushPoint(simTime, this.z);
+    this.curveR.addPoint(simTime, Math.hypot(this.x, this.y, this.z));
+    this.curveZ.addPoint(simTime, this.z);
   }
 
   onRender(dt) {

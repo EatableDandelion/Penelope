@@ -26,6 +26,5 @@ void main()
   if (alpha <= 0.001) discard;
 
   fragColor = vec4(v_color.rgb, alpha);
-  fragColor = vec4(1.0, 0.0, 1.0, 1.0);
 }
 

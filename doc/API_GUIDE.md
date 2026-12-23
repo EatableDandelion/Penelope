@@ -2,12 +2,12 @@
 
 ## 1. Core Architecture & Mental Model
 * **Coordinate System**: Right-handed **Z-up** (`+X` right/forward identity, `+Y` left, `+Z` up).
-* **Facade Pattern**: `Penelope` (`gfx`) accepts a canvas element or CSS selector (`new Penelope("#gl-canvas")`) and serves as the single entry point for creating resources/subsystems (`createCamera`, `createCamera2D`, `createTransform3D`, `createTransform2D`, `createInstancedBatch`, `createLineBatch`, `createMesh`, `createMaterial`, `createUnlitMaterial`, `createLitMaterial`, `createTexture`, `createLight`, `createRenderTarget`, `createPlot2D`, `createInput`, `createDebugDraw`, `createShadow1D`, `createPostProcess`, `createBloomPass`, `createPicker`) and driving the frame loop (`beginFrame`, `endFrame`, `loop`, `stop`).
+* **Facade Pattern**: `Penelope` (`gfx`) accepts a canvas element or CSS selector (`new Penelope("#gl-canvas")`) and serves as the single entry point for creating resources/subsystems (`createCamera`, `createCamera2D`, `createTransform3D`, `createTransform2D`, `createInstancedBatch`, `createLineBatch`, `createTextBatch`, `createMesh`, `createMaterial`, `createUnlitMaterial`, `createLitMaterial`, `createTexture`, `createLight`, `createRenderTarget`, `createPlot2D`, `createInput`, `createDebugDraw`, `createShadow1D`, `createPostProcess`, `createBloomPass`, `createPicker`) and driving the frame loop (`beginFrame`, `endFrame`, `loop`, `stop`).
 * **Unified Resource Lifecycle**: All GPU resources created via `gfx` (`Mesh`, `Material`, `Shader`, `Texture`, `RenderTarget`, `Plot2D`, `GPUPicker`, `bake`, `bakeNormalFromHeight`) are tracked in `gfx.managedResources` and automatically freed on `gfx.destroy()` (while still supporting early manual `.destroy()` calls safely).
 * **Zero Per-Frame Heap Allocations**: Reuse `Transform`, `Material`, `Color`, typed arrays, scratch draw commands (`batch.draw(cmd)`), and `UniformList` instances across frames; `gfx.endFrame()` (or `gfx.loop()`) automatically flushes batches & `DebugDraw`, routes `PostProcess` / render layers, and resets `Input` accumulators.
 * **Two Render Pipelines + Multi-Layer Routing**:
-  * **Forward** (`cfg.deferred = false`, default): Renders sorted passes (`BACKGROUND` -> `OPAQUE` -> `CUTOUT` -> `TRANSPARENT` -> `HUD`).
-  * **Deferred** (`cfg.deferred = true` + `gfx.initDeferred(...)`): Renders `OPAQUE` & `CUTOUT` geometry into MRT `GBuffer` (Albedo+Shininess, World Normal, Depth24), runs a fullscreen lighting pass, blits depth to the target framebuffer, and then renders Forward `TRANSPARENT` / `HUD` passes on top.
+  * **Forward** (`ForwardPipeline`, `cfg.deferred = false`, default): Renders sorted passes (`BACKGROUND` -> `OPAQUE` -> `CUTOUT` -> `TRANSPARENT` -> `HUD`).
+  * **Deferred** (`DeferredPipeline`, `cfg.deferred = true` + `gfx.initDeferred(...)`): Renders `OPAQUE` & `CUTOUT` geometry into MRT `GBuffer` (Albedo+Shininess, World Normal, Depth24), runs a fullscreen lighting pass, blits depth to the target framebuffer, and then renders Forward `TRANSPARENT` / `HUD` passes on top.
   * **Multi-Layer Frame Routing** (`gfx.addRenderLayer(...)` / `gfx.setRenderLayer(...)`): Splits a single frame across multiple camera + pass-filter + post-processing stages (e.g., HDR bloom on 3D `OPAQUE` world, followed by a crisp un-bloomed `Camera2D` `HUD` pass).
 
 ---
@@ -78,12 +78,13 @@ import {
   CameraOrigin, GlobalParam, PassID
 } from "./Penelope.js";
 
-// ShaderID: LIT, UNLIT, DEBUG, PICK_ID, LINE_INSTANCED, DEFERRED_LIGHT, POST_TONEMAP, ...
+// ShaderID: LIT, UNLIT, DEBUG, PICK_ID, LINE_INSTANCED, TEXT_INSTANCED, DEFERRED_LIGHT, POST_TONEMAP, ...
 // ShaderFlag: ALBEDO_MAP, NORMAL_MAP, HEIGHT_MAP, INSTANCED, DEFERRED_PASS
 // Uniform: COLOR, AMBIENT, SHININESS, ALBEDO_MAP, NORMAL_MAP, HEIGHT_MAP, MODEL, ...
 // CameraOrigin: CENTER ("center"), BOTTOM_LEFT ("bottom-left")
 // GlobalParam: TIME ("time")
 ```
+
 
 ### B. Asset Loading (`AssetManager`)
 Loads `.vs`/`.fs` shader pairs (with optional `#define` strings or arrays, automatically deduplicated and sorted so variant order never compiles duplicate programs), `.obj` meshes (automatically computing tangents when UVs & normals exist), and textures in parallel.
@@ -470,39 +471,50 @@ gfx.run((dt, t) => {
 ```
 
 ### Q. 2D HUD Plotting & Live Streaming Ring Buffers (`Plot2D`, `Curve`)
+Pure WebGL2 2D plotting backed by `LineBatch` and `TextBatch` (zero DOM overlays required). Supports sliding time windows (`xWindow`), independent axis autoscaling (`autoscaleX`, `autoscaleY`, `setXRange`, `setYRange`), automatic nice tick steps (`1, 2, 5`), legends, and rotated Y-axis titles:
 ```javascript
-import { Penelope, CameraOrigin, Color, Curve } from "./Penelope.js";
+import { Penelope, AssetManager, CameraOrigin, ShaderID, Color } from "./Penelope.js";
 
 const gfx = new Penelope("#gl-canvas");
+const assets = new AssetManager(gfx);
+await assets.loadAll({ shaders: [ShaderID.LINE_INSTANCED, ShaderID.TEXT_INSTANCED] });
+gfx.useAssets(assets);
+
 const hudCam = gfx.createCamera2D({ origin: CameraOrigin.BOTTOM_LEFT });
 
-// Named descriptor object auto-tracks Plot2D in gfx.managedResources
+// Pure WebGL2 Plot2D (tracked automatically in gfx.managedResources)
 const plot = gfx.createPlot2D({
-  bounds: { x: 60, y: 50, w: 480, h: 210 },
-  autoScrollX: true,
-  xWindow: 5.0,
-  showGrid: true
+  x: 60,
+  y: 50,
+  width: 480,
+  height: 210,
+  title: "Sine Wave",
+  xTitle: "Time (s)",
+  yTitle: "Amplitude",
+  xWindow: 5.0
 });
 plot.setYRange(-1.5, 1.5);
 
-const liveCurve = new Curve(gfx, "t", "sin", 0, "sin(3t)", 300).setColor(...Color.GREEN);
-plot.addCurve(liveCurve);
+const liveCurve = plot.addCurve("sin(3t)", Color.GREEN, 300);
 
 gfx.loop((dt, t) => {
-  liveCurve.pushPoint(t, Math.sin(t * 3.0));
-  plot.update();
-  plot.submit();
+  liveCurve.addPoint(t, Math.sin(t * 3.0));
+  plot.render();
 }, hudCam);
 ```
 
-### R. Instanced Sprite & Thick SDF Line Batches (`InstancedBatch`, `LineBatch`)
-Supports zero-GC reusable scratch command structs (`batch.draw(cmd)`), concise `drawSprite(...)`, `drawTransform(...)`, and `draw2D(...)`.
+
+### R. Instanced Sprite, Thick SDF Line & Bitmap Text Batches (`InstancedBatch`, `LineBatch`, `TextBatch`)
+Supports zero-GC reusable scratch command structs (`batch.draw(cmd)`), concise `drawSprite(...)`, `drawTransform(...)`, `draw2D(...)`, thick solid/dashed lines, and multi-line aligned/rotated HUD text:
 ```javascript
+import { TextAlignment } from "./Penelope.js";
+
 const quad = Geometry2D.createQuad(gfx, 1.0, 1.0);
 const instMat = gfx.createLitMaterial({ instanced: true, color: Color.WHITE });
 
 const spriteBatch = gfx.createInstancedBatch(quad, instMat, 4096);
-const lineBatch   = gfx.createLineBatch(assets.getShader(ShaderID.LINE_INSTANCED), 4096);
+const lineBatch   = gfx.createLineBatch({ maxLines: 2048 });
+const textBatch   = gfx.createTextBatch({ maxChars: 2048 });
 
 // 1. Zero-GC reusable scratch command struct (for 2D sprites OR 3D Transform / Transform2D)
 const spriteCmd = { x: 0, y: 0, z: 0, rot: 0, scale: 1.0, color: Color.U32_CYAN };
@@ -514,14 +526,18 @@ spriteBatch.draw(transformCmd);
 // 2. Concise positional sprite helper: (x, y, rot, scale, packedUint32Color, u0, v0, du, dv)
 spriteBatch.drawSprite(2.0, 1.0, 0.5, 1.2, Color.U32_ORANGE);
 
-// 3. Thick solid & dashed screen-space SDF lines:
-lineBatch.draw(0, 0, 5, 2, 3.0, 0.95, 0.45, 0.35, 0.9, 0.0);
+// 3. Thick solid & dashed screen-space SDF lines (accepts Color or r, g, b, a):
+lineBatch.draw(0, 0, 5, 2, 3.0, Color.CORAL, 0.0);
 lineBatch.draw(0, 0, -4, 3, 1.75, 0.3, 0.85, 1.0, 0.7, 0.5);
+
+// 4. Multi-line aligned & rotated HUD text (auto-generates ASCII font atlas if fontTex omitted):
+textBatch.draw("FPS: 60\nREADY", 20, 60, 16.0, TextAlignment.LEFT, Color.WHITE, 0.0);
 ```
 
-### S. OOP Application & Simulation Base Classes (`App.js`, `PlotSimulationApp.js`)
-* **`App2D` / `App3D` (`App.js`):** Fixed-timestep (`60 Hz`) physics (`fixedUpdate(fixedDt)`), frame-rate input (`update(dt)`), and interpolated rendering (`render(alpha)`).
-* **`PlotSimulationApp` (`PlotSimulationApp.js`):** Headless/numerical simulation runner with `PlotPanel` pooled DOM axis labels, `ParameterBinder` dynamic JS sliders/buttons (`this.ui.addSlider(...)`), and `Space` / `KeyR` pause/reset hotkeys.
+
+### S. OOP Application & Simulation Base Classes (`App.js`, `PlotSimApp.js`, `Sim2DApp.js`, `Sim3DApp.js`)
+* **`App2D` / `App3D` (`App.js`):** Fixed-timestep (`60 Hz`) physics (`fixedUpdate(fixedDt)`), frame-rate input (`update(dt)`), and interpolated rendering (`render(alpha)`), with pre-configured `sprites`, `lines`, and `texts` batches in `App2D`.
+* **`PlotSimulationApp` (`PlotSimApp.js`), `Sim2DApp` (`Sim2DApp.js`), & `Sim3DApp` (`Sim3DApp.js`):** Interactive simulation runners with pure-WebGL `Plot2D` charts (`this.createPlot(...)`), `setMultiplot(rows, cols)` auto-grid layouts, `ParameterBinder` dynamic JS sliders/buttons (`this.ui.addSlider(...)`), and `Space` / `KeyR` pause/reset hotkeys.
 
 ---
 

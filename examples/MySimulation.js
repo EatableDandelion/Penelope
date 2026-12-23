@@ -15,10 +15,9 @@ export class MySimulation extends PlotSimulationApp {
   }
 
   onInit() {
-    const overlay = document.getElementById("plot-overlay");
 
     // Setup Plot Panel(s)
-    this.panel = this.createPanel(overlay, {
+    this.plot = this.createPlot({
       x: 320,
       y: 60,
       width: 600,
@@ -26,11 +25,11 @@ export class MySimulation extends PlotSimulationApp {
       title: "State Trajectory",
       xWindow: 15.0
     });
-    this.panel.plot.setYRange(-2.0, 2.0);
+    this.plot.setYRange(-2.0, 2.0);
 
     // Add Curves
-    this.curveX = this.panel.addCurve("x", Color.CYAN, 1024);
-    this.curveV = this.panel.addCurve("v", Color.ORANGE, 1024);
+    this.curveX = this.plot.addCurve("x", Color.CYAN, 1024);
+    this.curveV = this.plot.addCurve("v", Color.ORANGE, 1024);
 
     // Build UI Controls directly from JS
     this.ui
@@ -48,14 +47,14 @@ export class MySimulation extends PlotSimulationApp {
     this.x += this.v * dt;
 
     // Stream data to curves
-    this.curveX.pushPoint(simTime, this.x);
-    this.curveV.pushPoint(simTime, this.v);
+    this.curveX.addPoint(simTime, this.x);
+    this.curveV.addPoint(simTime, this.v);
   }
 
   onReset() {
     this.x = 1.0;
     this.v = 0.0;
-    this.panel.clear();
+    this.plot.clear();
   }
 }
 

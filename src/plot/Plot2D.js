@@ -1,554 +1,494 @@
-import { Geometry2D } from "../render/Geometry2D.js";
-import { PassID, UniformType } from "../render/Material.js";
-import { AttribLoc } from "../core/Constants.js";
-import { DrawMode, BufferUsage } from '../core/Constants.js';
+import { Color } from "../core/Color.js"
+import { TextAlignment } from "../render/TextBatch.js"
 
-/**
- * Maps data coordinates (xData, yData) <-> HUD pixel coordinates (xScreen, yScreen).
- * Y-up in data space maps to bottom-to-top in HUD screen space (origin bottom-left).
- */
-export class PlotFrame {
-  constructor(x0, y0, width, height, xMin = 0, xMax = 1, yMin = 0, yMax = 1) {
-    this.x0 = x0;
-    this.y0 = y0;
-    this.width = width;
-    this.height = height;
-    this.xMin = xMin;
-    this.xMax = xMax;
-    this.yMin = yMin;
-    this.yMax = yMax;
-  }
-
-  setRect(x0, y0, width, height) {
-    this.x0 = x0;
-    this.y0 = y0;
-    this.width = width;
-    this.height = height;
-  }
-
-  getScreenX(xData) {
-    const span = this.xMax - this.xMin || 1.0;
-    return this.x0 + ((xData - this.xMin) / span) * this.width;
-  }
-
-  getScreenY(yData) {
-    const span = this.yMax - this.yMin || 1.0;
-    return this.y0 + ((yData - this.yMin) / span) * this.height;
-  }
-
-  getDataX(xScreen) {
-    const span = this.xMax - this.xMin || 1.0;
-    return this.xMin + ((xScreen - this.x0) / (this.width || 1.0)) * span;
-  }
-
-  getDataY(yScreen) {
-    const span = this.yMax - this.yMin || 1.0;
-    return this.yMin + ((yScreen - this.y0) / (this.height || 1.0)) * span;
-  }
-}
-
-/**
- * Single data series supporting both external `allData` containers and
- * a zero-allocation internal streaming ring buffer (`pushPoint(x, y)`).
- */
-export class Curve {
-  constructor(gfx, xVar = "x", yVar = "y", dataIndex = 0, name = "", maxPoints = 2048) {
-    this.gfx = gfx;
-    this.xVar = xVar;
-    this.yVar = yVar;
-    this.dataIndex = dataIndex;
+export class Curve
+{
+  constructor(name, color = Color.WHITE, maxPoints = 1024, xvar = "x", yvar = "y")
+  {
+    this.xvar = xvar;
+    this.yvar = yvar;
     this.name = name;
     this.maxPoints = maxPoints;
-
-    this.color = new Float32Array([1.0, 0.25, 0.25, 1.0]);
-    this.symbolSize = 4.0;      // Radius in pixels
-    this.lineThickness = 2.0;   // Reserved for future Polyline upgrade
-    this.lineVisible = true;
-    this.symbolVisible = false;
-
-    this._count = 0;
-
-    // Internal streaming ring buffer (zero per-frame allocations)
-    this._ringX = new Float32Array(maxPoints);
-    this._ringY = new Float32Array(maxPoints);
-    this._ringHead = 0;         // Next write index
-    this._ringSize = 0;         // Active samples (0..maxPoints)
-    this._useRing = false;
-    this._dirty = false;
-
-    // Pre-allocated GPU line buffers (Z = 0 in HUD ortho space)
-    this._linePositions = new Float32Array(maxPoints * 3);
-    this._lineMesh = gfx.createMesh();
-    this._lineMesh.setDrawMode(DrawMode.LINE_STRIP);
-    this._lineMesh.uploadPositions(this._linePositions);
-
-    this._lineMat = gfx.createMaterial(gfx.shaders.unlit, PassID.HUD);
-    this._lineMat.addUniform(UniformType.VEC4, "u_color", this.color);
-
-    // Instanced symbol buffers (1 shared unit circle per curve)
-    this._instanceMatrices = new Float32Array(maxPoints * 16);
-    this._instanceColors = new Float32Array(maxPoints * 4);
-    this._symbolMesh = Geometry2D.createCircle(gfx, 1.0, 16);
-    this._symbolMesh.uploadInstanceMatrices(this._instanceMatrices, 0);
-    this._symbolMesh.uploadInstanceAttribute(AttribLoc.INSTANCE_COLOR, this._instanceColors, 4, 0);
-
-    this._symbolMat = null;
+    this.nbPoints = 0;
+    this.x = new Float32Array(maxPoints);
+    this.y = new Float32Array(maxPoints);
+    this.head = 0;
+    this.color = color;
+    this.thickness = 2;
+    this.visible = true;
+    this.type = "line"; // "line", "point"
+    this.dirty = true;
   }
 
-  setColor(r, g, b, a = 1.0) {
-    this.color[0] = r;
-    this.color[1] = g;
-    this.color[2] = b;
-    this.color[3] = a;
-    this._lineMat.setUniform("u_color", this.color);
-    this._dirty = true;
-    return this;
-  }
+  addPoint(x, y)
+  {
+    let idx = this.head + this.nbPoints;
 
-  setInstancedShader(instancedUnlitShader) {
-    if (this._symbolMat) this._symbolMat.destroy();
-    this._symbolMat = this.gfx.createMaterial(instancedUnlitShader, PassID.HUD);
-    this._symbolMat.addUniform(UniformType.VEC4, "u_color", new Float32Array([1, 1, 1, 1]));
-    return this;
-  }
+    if(this.nbPoints < this.maxPoints)
+      this.nbPoints++;
+    else
+      this.head = (this.head + 1) % this.maxPoints;
 
-  /**
-   * Appends a sample to the internal ring buffer in O(1) with zero heap allocations.
-   */
-  pushPoint(x, y) {
-    this._useRing = true;
-    this._ringX[this._ringHead] = x;
-    this._ringY[this._ringHead] = y;
-    this._ringHead = (this._ringHead + 1) % this.maxPoints;
-    if (this._ringSize < this.maxPoints) this._ringSize++;
-    this._dirty = true;
-  }
-
-  /**
-   * Resets the internal ring buffer without freeing memory.
-   */
-  clear() {
-    this._ringHead = 0;
-    this._ringSize = 0;
-    this._count = 0;
-    this._dirty = true;
-  }
-
-  /**
-   * Returns oldest & newest X values in the ring buffer (for auto-scrolling).
-   */
-  getRingXSpan(outSpan) {
-    if (this._ringSize === 0) return false;
-    const oldestIdx = this._ringSize === this.maxPoints ? this._ringHead : 0;
-    const newestIdx = (this._ringHead - 1 + this.maxPoints) % this.maxPoints;
-    outSpan[0] = this._ringX[oldestIdx];
-    outSpan[1] = this._ringX[newestIdx];
-    return true;
-  }
-
-  _writeVertex(i, sx, sy) {
-    const p3 = i * 3;
-    this._linePositions[p3]     = sx;
-    this._linePositions[p3 + 1] = sy;
-    this._linePositions[p3 + 2] = 0.0;
-
-    if (this.symbolVisible && this._symbolMat) {
-      const r = this.symbolSize;
-      const m16 = i * 16;
-      this._instanceMatrices[m16]      = r;  this._instanceMatrices[m16 + 1]  = 0;  this._instanceMatrices[m16 + 2]  = 0; this._instanceMatrices[m16 + 3]  = 0;
-      this._instanceMatrices[m16 + 4]  = 0;  this._instanceMatrices[m16 + 5]  = r;  this._instanceMatrices[m16 + 6]  = 0; this._instanceMatrices[m16 + 7]  = 0;
-      this._instanceMatrices[m16 + 8]  = 0;  this._instanceMatrices[m16 + 9]  = 0;  this._instanceMatrices[m16 + 10] = 1; this._instanceMatrices[m16 + 11] = 0;
-      this._instanceMatrices[m16 + 12] = sx; this._instanceMatrices[m16 + 13] = sy; this._instanceMatrices[m16 + 14] = 0; this._instanceMatrices[m16 + 15] = 1;
-
-      const c4 = i * 4;
-      this._instanceColors[c4]     = this.color[0];
-      this._instanceColors[c4 + 1] = this.color[1];
-      this._instanceColors[c4 + 2] = this.color[2];
-      this._instanceColors[c4 + 3] = this.color[3];
+    if(idx >= this.maxPoints)
+    {
+      idx -= this.maxPoints;
     }
+
+    this.x[idx] = x;
+    this.y[idx] = y;
+    this.dirty = true;
   }
 
-  /**
-   * Syncs GPU buffers from either the internal ring buffer or `allData`.
-   */
-  update(allData, frame, force = false) {
-    if (this._useRing) {
-      if (!this._dirty && !force) return;
-      this._dirty = false;
+  updatePoint(x, y, eps = -1)
+  {
+    if(this.nbPoints === 0) return;
 
-      const size = this._ringSize;
-      this._count = size;
-      if (size === 0) return;
-
-      const cap = this.maxPoints;
-      const start = size === cap ? this._ringHead : 0;
-
-      for (let i = 0; i < size; i++) {
-        const idx = (start + i) % cap;
-        this._writeVertex(i, frame.getScreenX(this._ringX[idx]), frame.getScreenY(this._ringY[idx]));
-      }
-    } else {
-      const data = Array.isArray(allData) ? allData[this.dataIndex] : allData;
-      if (!data || !data.has(this.xVar) || !data.has(this.yVar)) {
-        this._count = 0;
-        return;
-      }
-
-      const size = Math.min(data.getSize(this.xVar), data.getSize(this.yVar), this.maxPoints);
-      this._count = size;
-      if (size === 0) return;
-
-      for (let i = 0; i < size; i++) {
-        this._writeVertex(i, frame.getScreenX(data.get(this.xVar, i)), frame.getScreenY(data.get(this.yVar, i)));
+    let closest = this.head;
+    let d = Math.abs(this.x[closest] - x);
+    for(let i = 1; i<this.nbPoints; i++)
+    {
+      const idx = (i + this.head) % this.maxPoints;
+      const d0 = Math.abs(this.x[idx] - x);
+      if(d0 < d)
+      {
+        closest = idx;
+        d = d0;
       }
     }
-
-    this._lineMesh.uploadPositions(this._linePositions.subarray(0, this._count * 3));
-    this._lineMesh.count = this._count;
-
-    if (this.symbolVisible && this._symbolMat) {
-      this._symbolMesh.uploadInstanceMatrices(this._instanceMatrices, this._count);
-      this._symbolMesh.uploadInstanceAttribute(AttribLoc.INSTANCE_COLOR, this._instanceColors, 4, this._count);
-
+    if(eps < 0 || d < eps)
+    {
+      this.x[closest] = x;
+      this.y[closest] = y;
     }
+    this.dirty = true;
   }
 
-  submit(identityModel) {
-    if (this._count === 0) return;
+  getBounds(out4)
+  {
+    let xmin = Infinity;
+    let xmax = -Infinity;
+    let ymin = Infinity;
+    let ymax = -Infinity;
 
-    if (this.lineVisible && this._count >= 2) {
-      this.gfx.submit(this._lineMesh, this._lineMat, identityModel);
+    for(let i = 0; i<this.nbPoints; i++)
+    {
+      const idx = (i + this.head) % this.maxPoints;
+      xmin = Math.min(xmin, this.x[idx]); 
+      xmax = Math.max(xmax, this.x[idx]); 
+      ymin = Math.min(ymin, this.y[idx]); 
+      ymax = Math.max(ymax, this.y[idx]); 
     }
-    if (this.symbolVisible && this._symbolMat) {
-      this.gfx.submit(this._symbolMesh, this._symbolMat, null);
-    }
+
+    out4[0] = xmin;
+    out4[1] = xmax;
+    out4[2] = ymin;
+    out4[3] = ymax;
+
+    return out4;
   }
 
-  getXMin(allData) {
-    if (this._useRing) {
-      let min = Infinity;
-      for (let i = 0; i < this._ringSize; i++) if (this._ringX[i] < min) min = this._ringX[i];
-      return this._ringSize ? min : 0;
-    }
-    return allData[this.dataIndex].getMin(this.xVar);
-  }
-
-  getXMax(allData) {
-    if (this._useRing) {
-      let max = -Infinity;
-      for (let i = 0; i < this._ringSize; i++) if (this._ringX[i] > max) max = this._ringX[i];
-      return this._ringSize ? max : 1;
-    }
-    return allData[this.dataIndex].getMax(this.xVar);
-  }
-
-  getYMin(allData) {
-    if (this._useRing) {
-      let min = Infinity;
-      for (let i = 0; i < this._ringSize; i++) if (this._ringY[i] < min) min = this._ringY[i];
-      return this._ringSize ? min : 0;
-    }
-    return allData[this.dataIndex].getMin(this.yVar);
-  }
-
-  getYMax(allData) {
-    if (this._useRing) {
-      let max = -Infinity;
-      for (let i = 0; i < this._ringSize; i++) if (this._ringY[i] > max) max = this._ringY[i];
-      return this._ringSize ? max : 1;
-    }
-    return allData[this.dataIndex].getMax(this.yVar);
-  }
-
-  destroy() {
-    this._lineMesh.destroy();
-    this._lineMat.destroy();
-    this._symbolMesh.destroy();
-    if (this._symbolMat) this._symbolMat.destroy();
+  clear()
+  {
+    this.nbPoints = 0;
+    this.head = 0;
+    this.dirty = true;
   }
 }
 
-/**
- * 2D HUD Plotter rendered via an orthographic pixel-space Camera in PassID.HUD.
- */
-export class Plot2D {
-  constructor(gfx, x0OrOpts, y0 = 0, width = 400, height = 200, options = {}) {
+export class Plot2D
+{
+  constructor(gfx, options = {})
+  {
     this.gfx = gfx;
+    this.lineBatch = gfx.createLineBatch();
+    this.textBatch = gfx.createTextBatch();
+    this.curves = []; 
 
-    let x0 = x0OrOpts;
-    let opts = options;
-    if (typeof x0OrOpts === "object" && x0OrOpts !== null) {
-      opts = x0OrOpts;
-      const b = opts.bounds ?? opts;
-      x0 = b.x ?? b.x0 ?? 0;
-      y0 = b.y ?? b.y0 ?? 0;
-      width = b.w ?? b.width ?? 400;
-      height = b.h ?? b.height ?? 200;
-    }
+    //Metrics on the data itself
+    this.xmin = 0;
+    this.xmax = 1;
+    this.ymin = 0;
+    this.ymax = 1;
+    this.bounds = new Float32Array(4);
+    this.xTicksMax = options.xTicksMax ?? 11;
+    this.yTicksMax = options.yTicksMax ?? 11;
+    this.rangeX = this.xmax - this.xmin;
+    this.rangeY = this.ymax - this.ymin;
+    this.dx = this.rangeX / this.xTicksMax;
+    this.dy = this.rangeY / this.yTicksMax;
+   
+    //Position and size of the plotting box
+    this.xScreenMin = options.x ?? 20;
+    this.yScreenMin = options.y ?? 20;
+    this.width = options.width ?? 150;
+    this.height = options.height ?? 100;
+    this.xScreenMax = this.xScreenMin + this.width;
+    this.yScreenMax = this.yScreenMin + this.height;
+    this.dxScreen = this.width / this.xTicksMax;
+    this.dyScreen = this.height / this.yTicksMax;
+    this.tickOffset = 10; // offset, in pixels from the axis to the ticks
 
-    this.frame = new PlotFrame(x0, y0, width, height, 0, 1, 0, 1);
-    this.curves = new Map();
+    this.legend = options.legend ?? true;
+    this.axesColor = options.axesColor ?? Color.BLUE;
+    this.axesThickness = options.axesThickness ?? 2.0;
+    this.tickFontSize = options.tickFontSize ?? 12;
+    this.legendFontSize = options.legendFontSize ?? 12;
+    this.axesFontSize = options.axesFontSize ?? 12;
+    this.titleFontSize = options.titleFontSize ?? 16;
 
-    this.nbMajorXTicks = opts.nbMajorXTicks ?? 6;
-    this.nbMajorYTicks = opts.nbMajorYTicks ?? 6;
-    this.nbMinorXTicks = opts.nbMinorXTicks ?? 4;
-    this.nbMinorYTicks = opts.nbMinorYTicks ?? 4;
-    this.showGrid = opts.showGrid ?? true;
+    this.autoscaleX = options.autoscaleX ?? true;
+    this.autoscaleY = options.autoscaleY ?? true;
+    this.title = options.title ?? "";
+    this.xTitle = options.xTitle ?? "";
+    this.yTitle = options.yTitle ?? "";
 
-    this.autoScrollX = opts.autoScrollX ?? false;
-    this.xWindow = opts.xWindow ?? null;
-    this.title = opts.title ?? "";
-    this.xLabel = opts.xLabel ?? "";
-    this.yLabel = opts.yLabel ?? "";
-    this.showLegend = opts.showLegend ?? true;
-    this._legendCache = [];
-
-    this._spanScratch = new Float32Array(2);
-    this._rangeDirty = false;
-
-    this._identity = new Float32Array([
-      1, 0, 0, 0,
-      0, 1, 0, 0,
-      0, 0, 1, 0,
-      0, 0, 0, 1
-    ]);
-
-    // Pre-allocated axis/tick/grid line buffers
-    this._maxAxisVerts = 2048;
-    this._axisVerts = new Float32Array(this._maxAxisVerts * 3);
-    this._axisMesh = gfx.createMesh();
-    this._axisMesh.setDrawMode(DrawMode.LINES);
-    this._axisMesh.uploadPositions(this._axisVerts);
-
-    this._axisMat = gfx.createMaterial(gfx.shaders.unlit, PassID.HUD);
-    this._axisMat.addUniform(UniformType.VEC4, "u_color", new Float32Array([0.85, 0.88, 0.92, 0.9]));
-
-    this._gridMat = gfx.createMaterial(gfx.shaders.unlit, PassID.HUD);
-    this._gridMat.addUniform(UniformType.VEC4, "u_color", new Float32Array([0.35, 0.4, 0.48, 0.35]));
-    this._gridMesh = gfx.createMesh();
-    this._gridMesh.setDrawMode(DrawMode.LINES);
-    this._gridVerts = new Float32Array(this._maxAxisVerts * 3);
-    this._gridMesh.uploadPositions(this._gridVerts);
-
-    this.xLabels = [];
-    this.yLabels = [];
-
-    this._rebuildAxes();
+    this.xWindow = options.xWindow ?? 0; //size of the sliding window in x
   }
 
-  addCurve(curve) {
-    const id = this.curves.size;
-    this.curves.set(id, curve);
-    return id;
+  addCurve(name, color = Color.WHITE, maxPoints = 1024, xvar = "", yvar = "")
+  {
+    let curve = new Curve(name, color, maxPoints, xvar, yvar);
+    this.curves.push(curve);
+    return curve;
   }
 
-  getCurve(id) {
-    return this.curves.get(id);
-  }
+  setRect(x, y, width, height)
+  {
+    this.xScreenMin = x;
+    this.yScreenMin = y;
+    this.width = width;
+    this.height = height;
+    this.xScreenMax = x + width;
+    this.yScreenMax = y + height;
 
-  setLabels({ title, xLabel, yLabel, showLegend } = {}) {
-    if (title !== undefined) this.title = title;
-    if (xLabel !== undefined) this.xLabel = xLabel;
-    if (yLabel !== undefined) this.yLabel = yLabel;
-    if (showLegend !== undefined) this.showLegend = showLegend;
     return this;
   }
 
-  getLegendItems() {
-    this._legendCache.length = 0;
-    if (!this.showLegend) return this._legendCache;
-
-    for (const curve of this.curves.values()) {
-      if (curve.name) {
-        this._legendCache.push({
-          name: curve.name,
-          color: curve.color,
-          visible: curve.lineVisible || curve.symbolVisible
-        });
-      }
-    }
-    return this._legendCache;
+  setXRange(xmin, xmax)
+  {
+    this.xmin = xmin;
+    this.xmax = xmax;
+    this.autoscaleX = false;
+    this.rangeX = this.xmax - this.xmin;
+    this.dx = this.niceSteps(this.rangeX, this.xTicksMax);
   }
 
-
-  setXRange(xMin, xMax) {
-    if (this.frame.xMin === xMin && this.frame.xMax === xMax) return;
-    this.frame.xMin = xMin;
-    this.frame.xMax = xMax;
-    this._rangeDirty = true;
-    this._rebuildAxes();
+  setYRange(ymin, ymax)
+  {
+    this.ymin = ymin;
+    this.ymax = ymax;
+    this.autoscaleY = false;
+    this.rangeY = this.ymax - this.ymin;
+    this.dy = this.niceSteps(this.rangeY, this.yTicksMax);
   }
 
-  setYRange(yMin, yMax) {
-    if (this.frame.yMin === yMin && this.frame.yMax === yMax) return;
-    this.frame.yMin = yMin;
-    this.frame.yMax = yMax;
-    this._rangeDirty = true;
-    this._rebuildAxes();
+  clear()
+  {
+    for(let i = 0; i<this.curves.length; i++)
+      this.curves[i].clear();
   }
 
-  resetRange(allData = null) {
-    if (this.curves.size === 0) return;
+  autoscale()
+  {
+    if(!this.autoscaleX && !this.autoscaleY) return;
+
+    let xmin = this.xmin;
+    let xmax = this.xmax;
+    let ymin = this.ymin;
+    let ymax = this.ymax;
 
     let first = true;
-    let xMin = 0, xMax = 1, yMin = 0, yMax = 1;
+    for(let c = 0; c<this.curves.length; c++)
+    {
+      const curve = this.curves[c];
 
-    for (const c of this.curves.values()) {
-      if (first) {
-        xMin = c.getXMin(allData); xMax = c.getXMax(allData);
-        yMin = c.getYMin(allData); yMax = c.getYMax(allData);
+      if(!curve.visible) continue;
+      if(curve.nbPoints === 0) continue;
+
+      curve.getBounds(this.bounds);
+
+      if(first)
+      {
+        xmin = this.bounds[0];
+        xmax = this.bounds[1];
+        ymin = this.bounds[2];
+        ymax = this.bounds[3];
         first = false;
-      } else {
-        xMin = Math.min(xMin, c.getXMin(allData));
-        xMax = Math.max(xMax, c.getXMax(allData));
-        yMin = Math.min(yMin, c.getYMin(allData));
-        yMax = Math.max(yMax, c.getYMax(allData));
+      }
+      else
+      {
+        xmin = Math.min(xmin, this.bounds[0]);
+        xmax = Math.max(xmax, this.bounds[1]);
+        ymin = Math.min(ymin, this.bounds[2]);
+        ymax = Math.max(ymax, this.bounds[3]);
       }
     }
 
-    if (xMin === xMax) { xMin -= 0.5; xMax += 0.5; }
-    if (yMin === yMax) { yMin -= 0.5; yMax += 0.5; }
+    if(xmin === xmax)
+    {
+      xmin -= 0.5;
+      xmax += 0.5;
+    }
 
-    this.frame.xMin = xMin;
-    this.frame.xMax = xMax;
-    this.frame.yMin = yMin;
-    this.frame.yMax = yMax;
-    this._rangeDirty = true;
-    this._rebuildAxes();
+    if(ymin === ymax)
+    {
+      ymin -= 0.5;
+      ymax += 0.5;
+    }
+
+    if(this.xWindow > 0 && (xmax - xmin) > this.xWindow)
+    {
+      xmin = xmax - this.xWindow;
+    }
+
+    if(this.autoscaleX)
+    {
+      this.xmin = xmin;
+      this.xmax = xmax;
+      this.rangeX = this.xmax - this.xmin;
+      this.dx = this.niceSteps(this.rangeX, this.xTicksMax);
+    }
+
+    if(this.autoscaleY)
+    {
+      this.ymin = ymin;
+      this.ymax = ymax;
+      this.rangeY = this.ymax - this.ymin;
+      this.dy = this.niceSteps(this.rangeY, this.yTicksMax);
+    }
   }
 
-  /**
-   * Call once per frame before `submit()`. Only uploads curves that changed.
-   */
-  update(allData = null) {
-    if (this.autoScrollX) {
-      let minX = Infinity, maxX = -Infinity;
-      for (const c of this.curves.values()) {
-        if (c._useRing && c.getRingXSpan(this._spanScratch)) {
-          if (this._spanScratch[0] < minX) minX = this._spanScratch[0];
-          if (this._spanScratch[1] > maxX) maxX = this._spanScratch[1];
+  //Returns round tick intervals
+  niceSteps(range, maxTicks)
+  {
+    if(range <= 0 || !Number.isFinite(range)) return 1.0;
+    const roughStep = range / Math.max(maxTicks - 1, 1);
+    const mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
+    const norm = roughStep / mag;
+
+    let niceNorm;
+
+    if(norm <= 1.5)      niceNorm = 1.0;
+    else if(norm <= 3.0) niceNorm = 2.0;
+    else if(norm <= 7.0) niceNorm = 5.0;
+    else                 niceNorm = 10.0;
+
+    return niceNorm * mag;
+  }
+
+  render()
+  {
+    let rescale = false;
+    for(let c = 0; c<this.curves.length; c++)
+    {
+      if(this.curves[c].dirty)
+      {
+        rescale = true;
+        this.curves[c].dirty = false;
+      }
+    }
+
+    if(rescale) this.autoscale();
+
+    this.renderCurves();
+    this.renderAxes();
+    this.renderTicks();
+    this.renderLegend();
+    this.renderTitles();
+  }
+
+  renderCurves()
+  {
+    for(let c = 0; c<this.curves.length; c++)
+    {
+      const curve = this.curves[c];
+
+      if(!curve.visible) continue;
+      if(curve.nbPoints === 0) continue;
+      if(curve.nbPoints < 2 && curve.type == "line") continue;
+
+      let x0 = this.getScreenX(curve.x[curve.head]);
+      let y0 = this.getScreenY(curve.y[curve.head]);
+
+      for(let i = 1; i<curve.nbPoints; i++)
+      {
+        const idx = (curve.head + i) % curve.maxPoints;
+
+        const x1 = this.getScreenX(curve.x[idx]);
+        const y1 = this.getScreenY(curve.y[idx]);
+
+        if(x0 < this.xScreenMin)
+        {
+          if(x1 < this.xScreenMin)
+          {
+            x0 = x1;
+            y0 = y1;           
+            continue;
+          }
+          else
+          {
+            y0 = y0 + (this.xScreenMin - x0) * (y1 - y0) / (x1 - x0);
+            x0 = this.xScreenMin;
+          }
         }
-      }
-      if (maxX > -Infinity) {
-        const x0 = this.xWindow !== null ? maxX - this.xWindow : minX;
-        const x1 = maxX === x0 ? x0 + 1.0 : maxX;
-        this.setXRange(x0, x1);
-      }
-    }
 
-    const force = this._rangeDirty;
-    this._rangeDirty = false;
-
-    for (const curve of this.curves.values()) {
-      curve.update(allData, this.frame, force);
-    }
-  }
-
-  /**
-   * Submits axes, gridlines, and active curves (zero allocations).
-   */
-  submit() {
-    if (this.showGrid && this._gridMesh.count > 0) {
-      this.gfx.submit(this._gridMesh, this._gridMat, this._identity);
-    }
-    if (this._axisMesh.count > 0) {
-      this.gfx.submit(this._axisMesh, this._axisMat, this._identity);
-    }
-    for (const curve of this.curves.values()) {
-      curve.submit(this._identity);
-    }
-  }
-
-  _pushLine(buf, ptr, x1, y1, x2, y2) {
-    if (ptr + 6 > buf.length) return ptr;
-    buf[ptr++] = x1; buf[ptr++] = y1; buf[ptr++] = 0;
-    buf[ptr++] = x2; buf[ptr++] = y2; buf[ptr++] = 0;
-    return ptr;
-  }
-
-  _niceStep(min, max, ticks) {
-    const raw = (max - min) / Math.max(1, ticks - 1);
-    if (raw <= 0 || !Number.isFinite(raw)) return { start: min, step: 1 };
-    const pow10 = Math.pow(10, Math.floor(Math.log10(raw)));
-    const norm = raw / pow10;
-    const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
-    const step = niceNorm * pow10;
-    const start = Math.ceil(min / step) * step;
-    return { start, step };
-  }
-
-  formatNumber(num) {
-    if (Math.abs(num) < 1e-12) return "0";
-    const exp = Math.floor(Math.log10(Math.abs(num)));
-    if (exp >= -2 && exp <= 3) return Number(num.toPrecision(3)).toString();
-    return (num / Math.pow(10, exp)).toFixed(2) + "e" + exp;
-  }
-
-  _rebuildAxes() {
-    const { x0, y0, width, height, xMin, xMax, yMin, yMax } = this.frame;
-    const x1 = x0 + width;
-    const y1 = y0 + height;
-
-    let aPtr = 0;
-    let gPtr = 0;
-    this.xLabels.length = 0;
-    this.yLabels.length = 0;
-
-    aPtr = this._pushLine(this._axisVerts, aPtr, x0, y0, x1, y0);
-    aPtr = this._pushLine(this._axisVerts, aPtr, x0, y0, x0, y1);
-    aPtr = this._pushLine(this._axisVerts, aPtr, x0, y1, x1, y1);
-    aPtr = this._pushLine(this._axisVerts, aPtr, x1, y0, x1, y1);
-
-    const xTick = this._niceStep(xMin, xMax, this.nbMajorXTicks);
-    const dxMinor = xTick.step / (this.nbMinorXTicks + 1);
-    for (let x = xTick.start - xTick.step; x <= xMax + xTick.step * 0.5; x += xTick.step) {
-      if (x >= xMin - 1e-9 && x <= xMax + 1e-9) {
-        const sx = this.frame.getScreenX(x);
-        aPtr = this._pushLine(this._axisVerts, aPtr, sx, y0, sx, y0 - 8);
-        gPtr = this._pushLine(this._gridVerts, gPtr, sx, y0, sx, y1);
-        this.xLabels.push({ text: this.formatNumber(x), x: sx, y: y0 - 12 });
-      }
-      for (let j = 1; j <= this.nbMinorXTicks; j++) {
-        const xm = x + j * dxMinor;
-        if (xm > xMin && xm < xMax) {
-          const sxm = this.frame.getScreenX(xm);
-          aPtr = this._pushLine(this._axisVerts, aPtr, sxm, y0, sxm, y0 - 4);
+        if(x1 > this.xScreenMax)
+        {
+          if(x0 > this.xScreenMax)
+          {
+            x0 = x1;
+            y0 = y1;           
+            continue;
+          }
+          else
+          {
+            y1 = y0 + (this.xScreenMax - x0) * (y1 - y0) / (x1 - x0);
+            x1 = this.xScreenMax;
+          }
         }
+
+        this.lineBatch.draw(x0, y0, x1, y1, curve.thickness, curve.color);
+
+        x0 = x1;
+        y0 = y1;
       }
     }
+  }
 
-    const yTick = this._niceStep(yMin, yMax, this.nbMajorYTicks);
-    const dyMinor = yTick.step / (this.nbMinorYTicks + 1);
-    for (let y = yTick.start - yTick.step; y <= yMax + yTick.step * 0.5; y += yTick.step) {
-      if (y >= yMin - 1e-9 && y <= yMax + 1e-9) {
-        const sy = this.frame.getScreenY(y);
-        aPtr = this._pushLine(this._axisVerts, aPtr, x0, sy, x0 - 8, sy);
-        gPtr = this._pushLine(this._gridVerts, gPtr, x0, sy, x1, sy);
-        this.yLabels.push({ text: this.formatNumber(y), x: x0 - 12, y: sy });
-      }
-      for (let j = 1; j <= this.nbMinorYTicks; j++) {
-        const ym = y + j * dyMinor;
-        if (ym > yMin && ym < yMax) {
-          const sym = this.frame.getScreenY(ym);
-          aPtr = this._pushLine(this._axisVerts, aPtr, x0, sym, x0 - 4, sym);
-        }
-      }
+  renderAxes()
+  {
+    this.lineBatch.draw(this.xScreenMin, this.yScreenMin, 
+                        this.xScreenMax, this.yScreenMin, 
+                        this.axesThickness, this.axesColor);
+
+    this.lineBatch.draw(this.xScreenMin, this.yScreenMin, 
+                        this.xScreenMin, this.yScreenMax, 
+                        this.axesThickness, this.axesColor);
+  }
+
+  renderTicks()
+  {
+ 
+    let x = Math.ceil(this.xmin / this.dx - 1e-9)*this.dx;
+    const yLabel = this.yScreenMin - this.tickOffset - this.tickFontSize;
+    let yTickLine = this.yScreenMin- this.tickOffset * 0.5;
+
+    while(x <= this.xmax + this.dx * 1e-6)
+    {
+      const xS = this.getScreenX(x);
+
+      this.textBatch.draw(this.formatTick(x, this.dx), xS, yLabel, 
+                          this.tickFontSize, TextAlignment.CENTER, 
+                          this.axesColor);
+
+      this.lineBatch.draw(xS, yTickLine, xS, this.yScreenMin, 
+                          this.axesThickness, this.axesColor);
+
+      x += this.dx;
     }
 
-    this._axisMesh.uploadPositions(this._axisVerts.subarray(0, aPtr));
-    this._axisMesh.count = aPtr / 3;
+    let y = Math.ceil(this.ymin / this.dy - 1e-9)*this.dy;
+    const xLabel = this.xScreenMin - this.tickOffset;
+    const xTickLine = this.xScreenMin - this.tickOffset * 0.5; 
 
-    this._gridMesh.uploadPositions(this._gridVerts.subarray(0, gPtr));
-    this._gridMesh.count = gPtr / 3;
+
+    while(y <= this.ymax + this.dy * 1e-6)
+    {
+      const yS = this.getScreenY(y);
+      this.textBatch.draw(this.formatTick(y, this.dy), xLabel, 
+                          yS - this.tickFontSize * 0.5, this.tickFontSize, 
+                          TextAlignment.RIGHT, this.axesColor);
+      this.lineBatch.draw(xTickLine, yS, this.xScreenMin, yS, 
+                          this.axesThickness, this.axesColor);
+      y += this.dy;
+    }
   }
 
-  destroy() {
-    this._axisMesh.destroy();
-    this._axisMat.destroy();
-    this._gridMesh.destroy();
-    this._gridMat.destroy();
-    for (const c of this.curves.values()) c.destroy();
-    this.curves.clear();
+  renderLegend()
+  {
+    if(!this.legend) return;
+  
+    const s = this.legendFontSize;
+
+    let xS = this.xScreenMin + this.width*0.7;
+    let yS = this.yScreenMax - s; 
+
+    for(let i = 0; i<this.curves.length; i++)
+    {
+      const c = this.curves[i];
+      if(c.type !== "line") continue; //points to be implemented later
+      this.lineBatch.draw(xS - 15, yS + s*0.5, xS - 10, yS + s*0.5, c.thickness, c.color);
+      this.textBatch.draw(c.name, xS, yS, this.legendFontSize);
+
+      yS -= s * 1.3;
+    }
   }
+
+  renderTitles()
+  {
+    if(this.title !== "")
+    {
+      this.textBatch.draw(this.title, this.xScreenMin + this.width*0.5,
+                          this.yScreenMax + 10, this.titleFontSize, 
+                          TextAlignment.CENTER, this.axesColor);
+    }
+
+    const offset = this.tickFontSize + this.axesFontSize + 6;
+
+    if(this.xTitle !== "")
+    {
+      this.textBatch.draw(this.xTitle, this.xScreenMin + this.width*0.5,
+                          this.yScreenMin - offset, this.axesFontSize, 
+                          TextAlignment.CENTER, this.axesColor);
+    }
+
+    if(this.yTitle !== "")
+    {
+      this.textBatch.draw(this.yTitle, this.xScreenMin - offset,
+                          this.yScreenMin + this.height * 0.5, 
+                          this.axesFontSize, 
+                          TextAlignment.CENTER, this.axesColor, 90.0);
+    }
+
+  }
+
+  formatTick(value, step)
+  {
+    const v = Math.abs(value) < step * 1e-6 ? 0.0 : value;
+    const absV = Math.abs(v);
+
+    if(absV > 0 && (absV >= 1e5 || absV < 1e-3))
+      return v.toExponential(1);
+
+    const decimals = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+
+    return v.toFixed(Math.min(decimals, 6));
+  }
+
+  //Get pixel x coordinate vs data x
+  getScreenX(xData)
+  {
+    return this.xScreenMin + (xData - this.xmin) / this.rangeX * this.width;
+  }
+
+  //Get pixel y coordinate vs data y
+  getScreenY(yData)
+  {
+    return this.yScreenMin + (yData - this.ymin) / this.rangeY * this.height;
+  }
+
+  //Helper function to probe x value from the screen position
+  getX(xScreen)
+  {
+    return this.xmin + (xScreen - this.xScreenMin) / this.width * this.rangeX;
+  }
+
+  //Helper function to probe y value from the screen position
+  getY(yScreen)
+  {
+    return this.ymin + (yScreen - this.yScreenMin) / this.height * this.rangeY;
+  }
+
+  destroy()
+  {}
 }
-

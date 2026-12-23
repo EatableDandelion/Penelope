@@ -11,7 +11,10 @@ export class App
     cfg.deferred = opts.deferred ?? false;
 
     this.gfx = new Penelope(canvasSelector, cfg);
+
     this.assets = new AssetManager(this.gfx);
+    this.gfx.useAssets(this.assets);
+
     this.input = this.gfx.createInput();
 
     this.is2D = (opts.mode === "2d");
@@ -100,12 +103,14 @@ export class App2D extends App
 
     this.maxSprites = opts.maxSprites ?? 4096;
     this.maxLines = opts.maxLines ?? 4096;
+    this.maxChars = opts.maxChars ?? 4096;
     this.useLighting = opts.lit ?? false;
 
     this.quad = null;
     this.spriteMat = null;
     this.sprites = null;
     this.lines = null;
+    this.texts = null;
   }
 
   async setupMode(extra)
@@ -116,7 +121,7 @@ export class App2D extends App
       ...extra,
       shaders: [
         { path: spriteShaderPath, defines: "INSTANCED" },
-        "Shaders/line_instanced",
+        "Shaders/line_instanced", "Shaders/text_instanced",
         ...(extra.shaders ?? [])
       ]
     });
@@ -135,7 +140,8 @@ export class App2D extends App
         });
 
     this.sprites = this.gfx.createInstancedBatch(this.quad, this.spriteMat, this.maxSprites);
-    this.lines = this.gfx.createLineBatch(this.assets.getShader("Shaders/line_instanced"), this.maxLines);
+    this.lines = this.gfx.createLineBatch({maxLines: this.maxLines});
+    this.texts = this.gfx.createTextBatch({maxChars: this.maxChars});
   }
 
   destroy()

@@ -1,12 +1,12 @@
 import {
   Penelope, PnlpConfig, AssetManager, Geometry2D, PassID,
-  CameraOrigin, KeyCode, MouseButton, ShaderID, ShaderFlag, Color, Curve
+  CameraOrigin, KeyCode, MouseButton, ShaderID, ShaderFlag, Color
 } from "penelope";
-import { PlotPanel, ParameterBinder } from "./PlotSimApp.js";
+import { ParameterBinder } from "./PlotSimApp.js";
 
 /**
  * Base class for 2D spatial simulations with a zoomable/pannable Camera2D,
- * zero-GC InstancedBatch + SDF LineBatch, and un-bloomed 2D HUD plots.
+ * zero-GC InstancedBatch + SDF LineBatch, and pure-WebGL 2D HUD plots.
  */
 export class Sim2DApp {
   constructor(canvasSelector = "#gl-canvas", {
@@ -26,14 +26,12 @@ export class Sim2DApp {
     this.assets = new AssetManager(this.gfx);
     this.gfx.useAssets(this.assets);
 
-    // Layer 0: 2D World Camera (zoom = pixels per world unit)
     this.camera = this.gfx.createCamera2D({
       zoom,
       origin: CameraOrigin.CENTER,
       clearColor: [0.045, 0.06, 0.095, 1.0]
     });
 
-    // Layer 1: Bottom-Left Pixel-Space HUD Camera
     this.hudCam = this.gfx.createCamera2D({ origin: CameraOrigin.BOTTOM_LEFT });
 
     this.gfx.setRenderLayer([
@@ -51,7 +49,6 @@ export class Sim2DApp {
 
     this.ui = new ParameterBinder(this, uiSelector);
     this.plots = [];
-    this.panels = [];
 
     this.maxSprites = maxSprites;
     this.maxLines = maxLines;
@@ -64,7 +61,6 @@ export class Sim2DApp {
     this.simTime = 0;
     this.paused = false;
 
-    // Pre-allocated mouse world position (Float32Array[2])
     this.mouseWorld = new Float32Array(2);
   }
 
@@ -72,7 +68,8 @@ export class Sim2DApp {
     await this.assets.loadAll({
       shaders: [
         { path: ShaderID.UNLIT, defines: ShaderFlag.INSTANCED },
-        ShaderID.LINE_INSTANCED
+        ShaderID.LINE_INSTANCED,
+        ShaderID.TEXT_INSTANCED
       ]
     });
 
@@ -84,44 +81,24 @@ export class Sim2DApp {
     });
 
     this.sprites = this.gfx.createInstancedBatch(quad, instMat, this.maxSprites);
-    this.lines = this.gfx.createLineBatch(this.assets.getShader(ShaderID.LINE_INSTANCED), this.maxLines);
+    this.lines = this.gfx.createLineBatch({ maxLines: this.maxLines });
   }
 
-  // --- Lifecycle Hooks (Override in Subclasses) ---
   onInit() {}
   onStep(dt, simTime) {}
   onUpdate(dt) {}
   onRender(dt, simTime) {}
   onReset() {}
 
-  // --- Builders (Compatible with PlotPanel) ---
-  createPlot(x, y, width, height, options = {}) {
-    const plot = this.gfx.createPlot2D({
-      bounds: { x, y, w: width, h: height },
-      showGrid: true,
-      autoScrollX: true,
-      xWindow: 15.0,
-      ...options
-    });
+  createPlot(xOrOpts, y, width, height, options = {}) {
+    const finalOpts = (typeof xOrOpts === "object" && xOrOpts !== null)
+      ? xOrOpts
+      : { x: xOrOpts, y, width, height, ...options };
+    const plot = this.gfx.createPlot2D(finalOpts);
     this.plots.push(plot);
     return plot;
   }
 
-  createCurve(plot, name, color = Color.GREEN, capacity = 600) {
-    const c = Color.toFloat4(color);
-    const curve = new Curve(this.gfx, "t", name, 0, name, capacity)
-      .setColor(c[0], c[1], c[2], c[3]);
-    plot.addCurve(curve);
-    return curve;
-  }
-
-  createPanel(overlayContainer, options) {
-    const panel = new PlotPanel(this, overlayContainer, options);
-    this.panels.push(panel);
-    return panel;
-  }
-
-  // --- Controls ---
   async run() {
     await this._initBatches();
     this.onInit();
@@ -131,8 +108,9 @@ export class Sim2DApp {
   reset() {
     this.simTime = 0;
     this._accumulator = 0;
-    for (let i = 0; i < this.panels.length; i++) {
-      this.panels[i].clear();
+    for (let i = 0; i < this.plots.length; i++) {
+      const curves = this.plots[i].curves;
+      for (let c = 0; c < curves.length; c++) curves[c].clear();
     }
     this.onReset();
   }
@@ -173,20 +151,14 @@ export class Sim2DApp {
       }
     }
 
-    for (let i = 0; i < this.panels.length; i++) {
-      this.panels[i].plot.update();
-      this.panels[i].plot.submit();
-      this.panels[i].syncLabels();
+    for (let i = 0; i < this.plots.length; i++) {
+      this.plots[i].render();
     }
 
     this.onRender(dt, this.simTime);
   }
 
   destroy() {
-    for (let i = 0; i < this.panels.length; i++) {
-      this.panels[i].destroy();
-    }
-    this.panels.length = 0;
     this.plots.length = 0;
     this.assets.destroy();
     this.gfx.destroy();

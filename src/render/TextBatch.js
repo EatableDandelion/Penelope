@@ -12,7 +12,8 @@ export const TextAlignment = Object.freeze({
   JUSTIFIED: "justified"
 });
 
-export class TextBatch {
+export class TextBatch 
+{
   constructor(pnlp, textShader, options = {}) 
   {
     this.pnlp = pnlp;
@@ -58,22 +59,28 @@ export class TextBatch {
   }
 
   draw(string, xScreen, yScreen, fontSize = 16.0, 
-    alignment = TextAlignment.LEFT, color = this.defaultColor, maxWidth = 0)
+       alignment = TextAlignment.LEFT, color = this.defaultColor, 
+       angleDeg = 0, maxWidth = 0)
   {
     const charW = fontSize * this.aspect;
     const defaultDx = charW * this.advance;
     const totalLen = string.length;
 
+    const cos = Math.cos(angleDeg * Math.PI / 180.0);
+    const sin = Math.sin(angleDeg * Math.PI / 180.0);
+
     let lineStart = 0;
-    let y = yScreen;
+    let localY = 0;
+
 
     while (lineStart <= totalLen)
     {
+
       let lineEnd = string.indexOf("\n", lineStart);
       if (lineEnd === -1) lineEnd = totalLen;
 
       const lineLen = lineEnd - lineStart;
-      let startX = xScreen;
+      let localX = 0;
       let dx = defaultDx;
 
       if (alignment === TextAlignment.JUSTIFIED && maxWidth > 0 && lineLen > 1)
@@ -82,23 +89,24 @@ export class TextBatch {
       }
       else if (alignment === TextAlignment.CENTER)
       {
-        startX -= lineLen * dx * 0.5;
+        localX -= lineLen * dx * 0.5;
       }
       else if (alignment === TextAlignment.RIGHT)
       {
-        startX -= lineLen * dx;
+        localX -= lineLen * dx;
       }
 
-      let x = startX;
       for (let i = lineStart; i < lineEnd; i++)
       {
-        this.drawChar(string.charCodeAt(i), x, y, fontSize, color);
-        x += dx;
+        const rx = xScreen + localX * cos - localY * sin;
+        const ry = yScreen + localX * sin + localY * cos;
+        this.drawChar(string.charCodeAt(i), rx, ry, fontSize, color);
+        localX += dx;
       }
 
       if (lineEnd === totalLen) break;
       lineStart = lineEnd + 1;
-      y -= fontSize * 1.2;
+      localY -= fontSize * 1.2;
     }
   }
 

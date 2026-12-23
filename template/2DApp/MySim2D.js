@@ -18,14 +18,13 @@ export class MySim2D extends Sim2DApp {
   }
 
   onInit() {
-    const overlay = document.getElementById("plot-overlay");
-
-    this.panel = this.createPanel(overlay, {
+    this.plot = this.createPlot({
       x: 56, y: 42, width: 360, height: 150,
-      title: "Mean Speed", xLabel: "Time (s)", yLabel: "Speed"
+      title: "Mean Speed", xTitle: "Time (s)", yTitle: "Speed",
+      xWindow: 15.0
     });
-    this.panel.plot.setYRange(0, 10.0);
-    this.speedCurve = this.panel.addCurve("|v|", Color.GREEN, 900);
+    this.plot.setYRange(0, 10.0);
+    this.speedCurve = this.plot.addCurve("|v|", Color.GREEN, 900);
 
     this.ui
       .addSlider("Speed", "speed", { min: 1.0, max: 10.0, step: 0.5 })
@@ -57,7 +56,7 @@ export class MySim2D extends Sim2DApp {
       if (this.px[i] < -L || this.px[i] > L) this.vx[i] = -this.vx[i];
       if (this.py[i] < -L || this.py[i] > L) this.vy[i] = -this.vy[i];
     }
-    this.speedCurve.pushPoint(simTime, this.speed);
+    this.speedCurve.addPoint(simTime, this.speed);
   }
 
   onRender() {
