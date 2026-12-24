@@ -121,7 +121,7 @@ export class Sim2DApp {
 
   _updateCameraControls() {
     if (this.input.wheelDelta) {
-      const factor = this.input.wheelDelta > 0 ? 0.9 : 1.11;
+      const factor = this.input.wheelY > 0 ? 0.9 : 1.11;
       this.camera.setZoom(Math.max(6.0, Math.min(200.0, this.camera.zoom * factor)));
     }
     if (this.input.isMouseDown(MouseButton.RIGHT)) {

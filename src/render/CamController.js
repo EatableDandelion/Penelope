@@ -1,5 +1,4 @@
 
-import { Quaternion } from '../core/Math/Quaternion.js'
 import { Vec3 } from '../core/Math/Vec.js'
 import { KeyCode, MouseButton } from "../core/Input.js"
 import { ProjectionType } from "./Camera.js"
@@ -9,10 +8,11 @@ const MIN_PITCH = -90.0 * DEG2RAD;
 const MAX_PITCH = 90.0 * DEG2RAD;
 
 export const AxisView = Object.freeze({
-  XY: 0,
-  YZ: 1,
-  XZ: 2,
-  ISO: 3});
+                                        XY:  0,
+                                        YZ:  1,
+                                        XZ:  2,
+                                        ISO: 3
+                                      });
 
 export class CamController
 {
@@ -26,8 +26,6 @@ export class CamController
     this.minDistance = 0.05;
     this.maxDistance = 5000.0;
     this.orbitSpeed = 0.005;
-    this.offset = new Vec3();
-    this.dq = new Quaternion();
 
     this.targetOffset = new Vec3();
     this.focus = new Vec3();
@@ -37,7 +35,6 @@ export class CamController
     this.forward = new Vec3();
     this.up = new Vec3();
     this.right = new Vec3();
-    this.worldUp = new Vec3(0, 0, 1);
     this.initialized = false;
 
     this.panButton = MouseButton.RIGHT;
@@ -81,13 +78,13 @@ export class CamController
 
   autoscale(min, max, padding = 1.25)
   {
-    const minX = min.get ? min.get(0) : min[0];
-    const minY = min.get ? min.get(1) : min[1];
-    const minZ = min.get ? min.get(2) : min[2];
+    const minX = min.x ?? min[0];
+    const minY = min.y ?? min[1];
+    const minZ = min.z ?? min[2];
 
-    const maxX = max.get ? max.get(0) : max[0];
-    const maxY = max.get ? max.get(1) : max[1];
-    const maxZ = max.get ? max.get(2) : max[2];
+    const maxX = max.x ?? max[0];
+    const maxY = max.y ?? max[1];
+    const maxZ = max.z ?? max[2];
 
     const cx = 0.5 * (minX + maxX);
     const cy = 0.5 * (minY + maxY);
@@ -96,6 +93,7 @@ export class CamController
     const dx = maxX - minX;
     const dy = maxY - minY;
     const dz = maxZ - minZ;
+
     const radius = Math.max(this.minDistance, 0.5 * Math.hypot(dx, dy, dz));
 
     const aspect = (this.camera.height > 0) ? (this.camera.width / this.camera.height) : 1.0;

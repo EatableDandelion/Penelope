@@ -15,7 +15,7 @@ export class RenderTarget
     for(let i = 0; i < this.colorFormats.length; i++)
     {
       const fmt = this.colorFormats[i];
-      if (fmt === TextureFormat.RGBA16F || fmt === TextureFormat.R32F)
+      if (fmt === TextureFormat.RGBA16F || fmt === TextureFormat.R32F || fmt === TextureFormat.RGBA32F)
       {
         gl.getExtension("EXT_color_buffer_float");
         break;
@@ -41,8 +41,9 @@ export class RenderTarget
     {
       const fmt = this.colorFormats[i];
       const filter = (fmt === TextureFormat.R32F || 
-                  fmt === TextureFormat.DEPTH24) ? TextureFilter.NEAREST :
-                                                   TextureFilter.LINEAR;
+                      fmt === TextureFormat.DEPTH24 ||
+                      fmt === TextureFormat.RGBA32F) 
+                      ? TextureFilter.NEAREST : TextureFilter.LINEAR;
 
       const desc = new TextureDesc();
       desc.width = this.width;
@@ -121,8 +122,14 @@ export class RenderTarget
   rebuildAttachments()
   {
     const gl = this.gl;
-
+  
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboID);
+
+    if(this.colorTextures.length === 0)
+    {
+      gl.drawBuffers([gl.NONE]);
+      gl.readBuffer(gl.NONE);
+    }
     
     for(let i = 0; i < this.colorTextures.length; i++)
     {

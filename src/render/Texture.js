@@ -2,7 +2,8 @@ export const TextureFormat = Object.freeze({
   RGBA8:   0,
   RGBA16F: 1,
   R32F:    2,
-  DEPTH24: 3
+  DEPTH24: 3,
+  RGBA32F: 4
 });
 
 export const TextureWrap = Object.freeze({
@@ -63,6 +64,14 @@ export class Texture
       return { internalFormat: gl.RGBA16F, 
                format: gl.RGBA, 
                type: gl.HALF_FLOAT,
+               filterable: false};
+    }
+
+    if(this.format === TextureFormat.RGBA32F)
+    {
+      return { internalFormat: gl.RGBA32F, 
+               format: gl.RGBA, 
+               type: gl.FLOAT,
                filterable: false};
     }
 

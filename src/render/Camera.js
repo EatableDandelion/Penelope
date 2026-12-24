@@ -1,4 +1,3 @@
-import { Vec3, subtract, cross, dot, norm, normalize } from '../core/Math/Vec.js';
 import { Mat44 } from '../core/Math/Mat.js';
 import { Transform } from './Transform.js';
 import { CameraOrigin } from '../core/Constants.js';
@@ -38,10 +37,6 @@ export class Camera
     this.projDirty = true;
     this.viewDirty = true;
 
-    //Tracking
-    this.trackingActive = false;
-    this.targetPos = null;
-
     this.invViewProj = Mat44.identity();
     this.nearPt = new Float32Array(3);
     this.farPt = new Float32Array(3);
@@ -52,8 +47,8 @@ export class Camera
   setViewport(screenX, screenY, width, height, pixelRatio = this.pixelRatio) 
   {
     if(this.screenX === screenX && this.screenY === screenY &&
-       this.width === width && this.height === height &&
-       this.pixelRatio === pixelRatio) 
+      this.width === width && this.height === height &&
+      this.pixelRatio === pixelRatio) 
     {
       return;
     }
@@ -84,34 +79,74 @@ export class Camera
     this.projDirty = true;
   }
 
-  lookAt(eye, target, up = new Vec3(0, 0, 1)) 
+  lookAt(eye, target, up = null) 
   {
-    this.transform.setPosition(eye.get(0), eye.get(1), eye.get(2));
-    let f = subtract(target, eye); 
-    if(norm(f) < 1e-6)
-      f = new Vec3(1,0,0);
-    normalize(f);
-    let r = cross(f, up); 
-    if(norm(r) < 1e-6)
-      r = cross(f, new Vec3(0,1,0));
-    normalize(r);
 
-    const u = cross(r, f);
+    const ex = eye.x ?? eye[0];
+    const ey = eye.y ?? eye[1];
+    const ez = eye.z ?? eye[2];
 
-    this.viewMatrix.values.set([r.get(0), u.get(0), -f.get(0), 0,
-                                r.get(1), u.get(1), -f.get(1), 0,
-                                r.get(2), u.get(2), -f.get(2), 0,
-                                -dot(r,eye), -dot(u,eye), dot(f,eye), 1]);
+    const tx = target.x ?? target[0];
+    const ty = target.y ?? target[1];
+    const tz = target.z ?? target[2];
+
+    let ux = up ? (up.x ?? up[0]) : 0.0;
+    let uy = up ? (up.y ?? up[1]) : 0.0;
+    let uz = up ? (up.z ?? up[2]) : 1.0;
+
+    this.transform.setPosition(ex, ey, ez);
+
+    let fx = tx - ex;
+    let fy = ty - ey;
+    let fz = tz - ez;
+
+    let f_norm = Math.sqrt(fx*fx + fy*fy + fz*fz);
+
+    if(f_norm < 1e-6)
+    {
+      fx = 1.0;
+      fy = 0.0;
+      fz = 0.0;
+    }
+    else
+    {
+      fx /= f_norm;
+      fy /= f_norm;
+      fz /= f_norm;
+    }
+
+    let rx =  fy * uz - fz * uy;  
+    let ry = -fx * uz + fz * ux;  
+    let rz =  fx * uy - fy * ux;  
+    let r_norm = Math.sqrt(rx*rx + ry*ry + rz*rz); 
+   
+    if(r_norm < 1e-6)
+    {
+      rx = -fz;  
+      ry = 0.0;  
+      rz = fx;  
+      r_norm = Math.sqrt(rx*rx + rz*rz);
+    }
+
+    rx /= r_norm;
+    ry /= r_norm;
+    rz /= r_norm;
+
+    ux =  ry * fz - rz * fy;  
+    uy = -rx * fz + rz * fx;  
+    uz =  rx * fy - ry * fx;
+
+    const r_e = rx*ex + ry*ey + rz*ez;
+    const u_e = ux*ex + uy*ey + uz*ez;
+    const f_e = fx*ex + fy*ey + fz*ez;
+
+    this.viewMatrix.values.set([rx,   ux,  -fx,  0,
+                                ry,   uy,  -fy,  0,
+                                rz,   uz,  -fz,  0,
+                               -r_e, -u_e, f_e,  1]);
     this.viewDirty = false;
     this.transform.dirty = false;
     this.getProjectionMatrix().multiply(this.viewMatrix, this.viewProjMatrix);
-  }
-
-  setTarget(targetVec3 = null)
-  {
-    this.targetPos = targetVec3;
-    this.trackingActive = Boolean(targetVec3);
-    this.viewDirty = true;
   }
 
   updateProjection() 
@@ -132,14 +167,7 @@ export class Camera
 
   getViewMatrix() 
   {
-    if(this.trackingActive)
-    {
-      if(this.targetPos !== null)
-      {
-        this.lookAt(this.transform.position, this.targetPos);
-      }
-    }
-    else if(this.viewDirty || this.transform.dirty)
+    if(this.viewDirty || this.transform.dirty)
     {
       this.transform.getModelMatrix().getInverse(this.viewMatrix);
       this.viewDirty = false;
@@ -158,9 +186,7 @@ export class Camera
 
   getViewProjectionMatrix() 
   {
-    const needsUpdate = this.projDirty || this.viewDirty ||
-                      (!this.trackingActive && this.transform.dirty) ||
-                      (this.trackingActive && this.targetPos !== null);
+    const needsUpdate = this.projDirty || this.viewDirty || this.transform.dirty;
     if(needsUpdate)
     {
       this.getProjectionMatrix().multiply(this.getViewMatrix(), this.viewProjMatrix);
@@ -169,7 +195,7 @@ export class Camera
   }
 
   get x() {return this.transform.position.x;}
-  
+
   set x(v)
   {
     if(this.transform.position.x !== v)
@@ -180,7 +206,7 @@ export class Camera
   }
 
   get y() {return this.transform.position.y;}
-  
+
   set y(v)
   {
     if(this.transform.position.y !== v)
@@ -191,7 +217,7 @@ export class Camera
   }
 
   get z() {return this.transform.position.z;}
-  
+
   set z(v)
   {
     if(this.transform.position.z !== v)
@@ -283,8 +309,8 @@ export class Camera
     out.y = (canvasHeightPx - py) * invDPR;
     out.ndcZ = ndcZ;
     out.visible = (ndcX >= -1.0 && ndcX <= 1.0 &&
-                   ndcY >= -1.0 && ndcY <= 1.0 &&
-                   ndcZ >= -1.0 && ndcZ <= 1.0);
+      ndcY >= -1.0 && ndcY <= 1.0 &&
+      ndcZ >= -1.0 && ndcZ <= 1.0);
 
     return out;
   }
@@ -294,7 +320,7 @@ export class Camera
 export class Camera2D extends Camera
 {
   constructor(opts = {}, screenX = 0, screenY = 0, 
-              width = 800, height = 600) 
+    width = 800, height = 600) 
   {
     super(screenX, screenY, width, height);
     super.projectionType = ProjectionType.ORTHOGRAPHIC;
@@ -303,17 +329,12 @@ export class Camera2D extends Camera
 
     this.zoom = opts.zoom ?? 1.0;
     this.origin = opts.origin ?? CameraOrigin.CENTER;
-
-    this.eye = new Vec3(0,0,10);
-    this.target = new Vec3();
-    this.up = new Vec3(0,1,0);
-
     this.transform.setPosition(opts.x ?? 0, opts.y ?? 0, 10.0);
 
     if(opts.clearColor)
       this.clearColor = new Float32Array(opts.clearColor);
   }
- 
+
   setPosition(x, y)
   {
     super.x = x;
@@ -342,46 +363,48 @@ export class Camera2D extends Camera
     this.viewDirty = true;
     return this;
   }
-  
-updateProjection()
-{
-  const cssH = this.height / (this.pixelRatio || 1.0);
-  this.orthoZoom = (cssH * 0.5) / this.zoom;
-  super.updateProjection();
-}
 
-getViewMatrix()
-{
-  if (this.viewDirty || this.transform.dirty || this.projDirty)
+  updateProjection()
   {
-    const cssW = this.width / (this.pixelRatio || 1.0);
     const cssH = this.height / (this.pixelRatio || 1.0);
-    const halfW = (cssW * 0.5) / this.zoom;
-    const halfH = (cssH * 0.5) / this.zoom;
-
-    const px = this.transform.position.x;
-    const py = this.transform.position.y;
-    const cx = this.origin === CameraOrigin.BOTTOM_LEFT ? (px + halfW) : px;
-    const cy = this.origin === CameraOrigin.BOTTOM_LEFT ? (py + halfH) : py;
-
-    this.eye.set(cx, cy, 10.0);
-    this.target.set(cx, cy, 0.0);
-    this.lookAt(this.eye, this.target, this.up);
-
-    this.transform.position.x = px;
-    this.transform.position.y = py;
-    this.transform.dirty = false;
+    this.orthoZoom = (cssH * 0.5) / this.zoom;
+    super.updateProjection();
   }
-  return this.viewMatrix;
-}
 
-screenToWorld2D(mX, mY, out)
-{
-  const ray = super.screenToWorld(mX, mY);
-  out[0] = ray.origin[0];
-  out[1] = ray.origin[1];
-  return out;
-}
+  getViewMatrix()
+  {
+    if (this.viewDirty || this.transform.dirty || this.projDirty)
+    {
+      const cssW = this.width / (this.pixelRatio || 1.0);
+      const cssH = this.height / (this.pixelRatio || 1.0);
+      const halfW = (cssW * 0.5) / this.zoom;
+      const halfH = (cssH * 0.5) / this.zoom;
+
+      const px = this.transform.position.x;
+      const py = this.transform.position.y;
+      const cx = this.origin === CameraOrigin.BOTTOM_LEFT ? (px + halfW) : px;
+      const cy = this.origin === CameraOrigin.BOTTOM_LEFT ? (py + halfH) : py;
+
+      const m = this.viewMatrix.values;
+
+      m[0] = 1.0; m[4] = 0.0; m[8]  = 0.0; m[12] = -cx;
+      m[1] = 0.0; m[5] = 1.0; m[9]  = 0.0; m[13] = -cy;
+      m[2] = 0.0; m[6] = 0.0; m[10] = 1.0; m[14] = -10.0;
+      m[3] = 0.0; m[7] = 0.0; m[11] = 0.0; m[15] = 1.0;
+
+      this.viewDirty = false;
+      this.transform.dirty = false;
+    }
+    return this.viewMatrix;
+  }
+
+  screenToWorld2D(mX, mY, out)
+  {
+    const ray = super.screenToWorld(mX, mY);
+    out[0] = ray.origin[0];
+    out[1] = ray.origin[1];
+    return out;
+  }
 
 }
 

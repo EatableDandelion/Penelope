@@ -100,7 +100,7 @@ export class Shadow1D
     this.dirty = true;
     this.locsCache = new Map();
     
-    // Layer 2: GPU Fullscreen Ray-Segment Shadow Pass (RGBA16F)
+    // Layer 2: GPU Fullscreen Ray-Segment Shadow Pass (RGBA32F)
     this.gpuRT = new RenderTarget(gl, nbSamples, maxNbLights, [TextureFormat.RGBA16F], false);
     const gpuTex = this.gpuRT.colorTexture;
     gpuTex.wrapS = TextureWrap.REPEAT;
@@ -112,7 +112,7 @@ export class Shadow1D
     const segDesc = new TextureDesc();
     segDesc.width = maxGpuSegments;
     segDesc.height = 1;
-    segDesc.format = TextureFormat.RGBA16F;
+    segDesc.format = TextureFormat.RGBA32F;
     segDesc.wrapS = TextureWrap.CLAMP_TO_EDGE;
     segDesc.wrapT = TextureWrap.CLAMP_TO_EDGE;
     segDesc.minFilter = TextureFilter.NEAREST;

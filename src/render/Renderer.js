@@ -222,9 +222,9 @@ export class Renderer
     else Shadow1D.unbindUniforms(this.gl, lightShader);
   }
 
-  render(camera, renderOpts)
+  render(camera, opts)
   {
-    const opts = renderOpts ?? {};
+    const renderOpts = opts ?? {};
     const keepQueue = renderOpts.keepQueue ?? false;
     const gbuffer = renderOpts.gbuffer ?? null;
     const isDeferred = Boolean(renderOpts.deferred);
@@ -301,6 +301,8 @@ export class Renderer
     }
   }
 
+
+
   bake(source, width = 512, height = 512, options = {})
   {
     const gl = this.gl;
@@ -312,63 +314,10 @@ export class Renderer
     const mipmaps  = options.mipmaps  ?? (filter === TextureFilter.LINEAR_MIPMAP_LINEAR);
     const hasDepth = options.hasDepth ?? isScene;
 
-    const rt = new RenderTarget(gl, width, height, [format], hasDepth);
+    const rt = new RenderTarget(this.gl, width, height, [format], hasDepth);
 
-    if (isScene)
-    {
-      const bounds = options.bounds ?? { minX: -1.0, maxX: 1.0, minY: -1.0, maxY: 1.0 };
-      const cx = (bounds.minX + bounds.maxX) * 0.5;
-      const cy = (bounds.minY + bounds.maxY) * 0.5;
-      const halfW = Math.max((bounds.maxX - bounds.minX) * 0.5, 1e-4);
-      const halfH = Math.max((bounds.maxY - bounds.minY) * 0.5, 1e-4);
-      const texAspect = width / height;
-
-      const cam = new Camera(0, 0, width, height);
-      cam.setOrthographic(Math.max(halfH, halfW / texAspect), -50.0, 50.0);
-      cam.lookAt(new Vec3(cx, cy, 10.0), new Vec3(cx, cy, 0.0), new Vec3(0.0, 1.0, 0.0));
-      cam.clearColor = new Float32Array(options.clearColor ?? [0.0, 0.0, 0.0, 0.0]);
-
-      const savedCount = this.count;
-      this.count = 0;
-
-      for (let i = 0; i < source.length; i++)
-      {
-        const it = source[i];
-        this.submit(it.mesh, it.material, it.model ?? null, it.uniformList ?? null);
-      }
-
-      this.uploadFrameUBOs(cam);
-      this.sortRenderQueue();
-      this.forward.render(cam, null, this.count, rt.fboID, true);
-      this.endFrame(false);
-      this.count = savedCount;
-    }
-    else
-    {
-      const ownsShader = typeof source === "string";
-      const shader = ownsShader
-        ? new Shader(gl, FULLSCREEN_VS, source, this.lightUBO.maxLights)
-        : source;
-
-      rt.bind();
-      gl.viewport(0, 0, width, height);
-      gl.disable(gl.DEPTH_TEST);
-      gl.disable(gl.BLEND);
-      gl.disable(gl.CULL_FACE);
-      gl.disable(gl.SCISSOR_TEST);
-
-      shader.bind();
-      if (options.uniforms) shader.uploadMaterial(options.uniforms);
-
-      gl.bindVertexArray(this.bakeVAO);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.bindVertexArray(null);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-
-      if (ownsShader) shader.destroy();
-      gl.enable(gl.DEPTH_TEST);
-      gl.enable(gl.CULL_FACE);
-    }
+    if(isScene) this.bakeScene(source, rt, width, height, options);
+    else        this.bakeShader(source, rt, width, height, options);
 
     // Shared post-bake step: detach Texture, destroy FBO, apply wrap/filter/mipmaps
     const tex = rt.colorTexture;
@@ -378,7 +327,8 @@ export class Renderer
     tex.wrapS = wrap;
     tex.wrapT = wrap;
     tex.minFilter = filter;
-    tex.magFilter = (filter === TextureFilter.NEAREST) ? TextureFilter.NEAREST : TextureFilter.LINEAR;
+    tex.magFilter = (filter === TextureFilter.NEAREST) ? 
+                    TextureFilter.NEAREST : TextureFilter.LINEAR;
     tex.applySamplerParams();
 
     if (mipmaps)
@@ -391,6 +341,63 @@ export class Renderer
     return tex;
   }
 
+  //Bake from mesh, texture, shader and material
+  bakeScene(items, rt, width, height, options)
+  {
+    const bounds = options.bounds ?? { minX: -1.0, maxX: 1.0, minY: -1.0, maxY: 1.0 };
+    const cx = (bounds.minX + bounds.maxX) * 0.5;
+    const cy = (bounds.minY + bounds.maxY) * 0.5;
+    const halfW = Math.max((bounds.maxX - bounds.minX) * 0.5, 1e-4);
+    const halfH = Math.max((bounds.maxY - bounds.minY) * 0.5, 1e-4);
+    const texAspect = width / height;
+
+    const cam = new Camera(0, 0, width, height);
+    cam.setOrthographic(Math.max(halfH, halfW / texAspect), -50.0, 50.0);
+    cam.lookAt(new Vec3(cx, cy, 10.0), new Vec3(cx, cy, 0.0), new Vec3(0.0, 1.0, 0.0));
+    cam.clearColor = new Float32Array(options.clearColor ?? [0.0, 0.0, 0.0, 0.0]);
+
+    const savedCount = this.count;
+    this.count = 0;
+
+    for (let i = 0; i < items.length; i++)
+    {
+      const it = items[i];
+      this.submit(it.mesh, it.material, it.model ?? null, it.uniformList ?? null);
+    }
+
+    this.uploadFrameUBOs(cam);
+    this.sortRenderQueue();
+    this.forward.render(cam, null, this.count, rt.fboID, true);
+    this.endFrame(false);
+    this.count = savedCount;
+  }
+
+  //Only bake from a shader
+  bakeShader(source, rt, width, height, options)
+  {
+    const gl = this.gl;
+    const ownsShader = typeof source === "string";
+    const shader = ownsShader ? new Shader(this.gl, FULLSCREEN_VS, source, this.lightUBO.maxLights) : source;
+
+    rt.bind();
+    gl.viewport(0, 0, width, height);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.SCISSOR_TEST);
+
+    shader.bind();
+    if (options.uniforms) shader.uploadMaterial(options.uniforms);
+
+    gl.bindVertexArray(this.bakeVAO);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    if (ownsShader) shader.destroy();
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+  }
 
   bakeNormalFromHeight(heightTex, strength = 2.5, options = {})
   {
