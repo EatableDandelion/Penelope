@@ -6,7 +6,8 @@ import {
 /**
  * Two-way binder connecting HTML range sliders and buttons to simulation class properties/methods.
  */
-export class ParameterBinder {
+export class ParameterBinder 
+{
   constructor(simInstance, containerSelector = "#ui") {
     this.sim = simInstance;
     this.container = typeof containerSelector === "string"

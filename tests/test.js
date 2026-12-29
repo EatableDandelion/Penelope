@@ -1,6 +1,10 @@
 
-import { Penelope, PnlpConfig, Color, AssetManager, CameraOrigin, TextureFormat, ShaderID, TextAlignment } from "penelope";
+import {
+  Penelope, PnlpConfig, Color, AssetManager, Custom_Shader_Text,
+  CameraOrigin, TextureFormat, ShaderID, TextAlignment, UITheme
+} from "penelope";
 import { Vec3, dot, cross } from "penelope/core/Math/Vec.js";
+
 
 const resultsEl = document.getElementById("results");
 const summaryEl = document.getElementById("summary");
@@ -200,14 +204,117 @@ const unitTests = [
       assert(redPixels > 0, `axisPx=[${rt.readPixel(40, 30)}], curvePx=[${rt.readPixel(40, 80)}]`);
 
 
+      gfx.destroy();
+      assert(gfx.managedResources.size === 0, "Managed GPU resources leaked on destroy()");
+    }
+  },
+  
+  
+    {
+    name: "Render: PenelopeUI Widgets, Custom Shader & Pixel Readback",
+    async fn() {
+      const canvas = document.createElement("canvas");
+      canvas.width = 256; canvas.height = 192;
+      const cfg = new PnlpConfig();
+      cfg.debug = true;
+
+      const gfx = new Penelope(canvas, cfg);
+      const input = gfx.createInput(canvas);
+      const assets = new AssetManager(gfx);
+
+      const customPulse = new Custom_Shader_Text(`
+        vec4 shadeWidget(float d, vec2 uv, vec2 localPos, vec2 halfSize, vec4 fill, vec4 border, vec4 params)
+        {
+          float alpha = 1.0 - smoothstep(-0.75, 0.75, d);
+          return vec4(fill.rgb, fill.a * alpha);
+        }
+      `);
+
+      await assets.loadAll({
+        shaders: [
+          ShaderID.UI_ROUNDED,
+          { path: ShaderID.UI_ROUNDED, customText: customPulse },
+          ShaderID.TEXT_INSTANCED
+        ]
+      });
+      gfx.useAssets(assets);
+
+      const rt = gfx.createRenderTarget({
+        width: 256,
+        height: 192,
+        format: [TextureFormat.RGBA8],
+        depth: false
+      });
+
+      const cam2d = gfx.createCamera2D({ origin: CameraOrigin.BOTTOM_LEFT, clearColor: [0, 0, 0, 1] });
+      cam2d.setViewport(0, 0, 256, 192, 1);
+
+      const ui = gfx.createUI(null, 128, UITheme.SLATE);
+      ui.setTheme(UITheme.AMBER);
+
+            // Simulate pointer press & release over the button at (64, 150)
+      canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 256, height: 192 });
+      Object.defineProperty(canvas, "clientWidth", { value: 256 });
+      Object.defineProperty(canvas, "clientHeight", { value: 192 });
+
+      canvas.dispatchEvent(new MouseEvent("mousemove", { clientX: 64, clientY: 192 - 150, button: 0 }));
+      canvas.dispatchEvent(new MouseEvent("mousedown", { clientX: 64, clientY: 192 - 150, button: 0 }));
+
+      ui.begin();
+      const clickedDown = gfx.addButton(64, 150, 80, 28, 6, "Btn");
+      assert(!clickedDown, "Button should not trigger click before mouse release");
+      ui.flush();
+
+      // Release mouse -> button triggers clicked = true
+      input.endFrame();
+      window.dispatchEvent(new MouseEvent("mouseup", { clientX: 64, clientY: 192 - 150, button: 0 }));
 
 
 
+      ui.begin();
+      const clickedUp = gfx.addButton(64, 150, 80, 28, 6, "Btn");
+      assert(clickedUp, "Button should trigger click on mouse release over widget");
+
+      // Exercise remaining widgets (slider + step, progress bar, toggle, knob, weathervane, 2D pad, sparkline, foldable menu)
+      const sVal = gfx.addSlider(180, 150, 100, 12, 0, 10, 5, 1.0, 6, false, "Step");
+      assert(sVal === 5, `Expected snapped slider value 5, got ${sVal}`);
+
+      gfx.addProgressBar(180, 120, 100, 12, 0, 10, 7.5, 6, "Prog");
+      const tog = gfx.addToggle(50, 110, 44, 20, true, "Tog");
+      assert(tog === true, "Expected toggle state to remain true");
+
+      const knobVal = gfx.addKnob(50, 60, 18, 0, 1, 0.4, false, "Knob", true);
+      assert(Math.abs(knobVal - 0.4) < 1e-5, `Expected knob value 0.4, got ${knobVal}`);
+
+      gfx.addWeathervane(115, 60, 18, 0, 1, 0.25, "Vane", 4);
+
+      const pad = new Float32Array([0.25, -0.5]);
+      gfx.add2DPad(195, 60, 60, 60, -1, 1, pad, 4, "Pad", false);
+      assert(Math.abs(pad[0] - 0.25) < 1e-4 && Math.abs(pad[1] + 0.5) < 1e-4, `Pad mutated unexpectedly: ${pad}`);
+
+      const spark = new Float32Array([0.1, 0.5, 0.9, 0.3]);
+      gfx.addSparkline(64, 20, 90, 22, spark, 4, 4, "", false);
+
+      const open = gfx.addFoldableMenu(195, 20, 80, 20, 0, true, 4, "Menu");
+      assert(open === true, "Expected foldable menu to remain open");
+
+      // Flush UI + TextBatch into offscreen RenderTarget and verify lit pixels exist
+      ui.flush();
+      for (let i = 0; i < gfx.batches.length; i++) gfx.batches[i].flush();
+      gfx.renderer.render(cam2d, { targetRenderTarget: rt });
+
+      const btnPx = rt.readPixel(64, 150);
+      assert(btnPx[0] > 10 || btnPx[1] > 10 || btnPx[2] > 10, `Expected lit widget pixel at button center, got [${btnPx}]`);
+
+      // Also verify Custom_Shader_Text variant compiles & binds cleanly
+      const customShader = assets.getShader(ShaderID.UI_ROUNDED, "", customPulse);
+      assert(customShader && customShader.program !== null, "Expected custom UI shader to compile");
 
       gfx.destroy();
       assert(gfx.managedResources.size === 0, "Managed GPU resources leaked on destroy()");
     }
   }
+
 
 
    
@@ -216,10 +323,18 @@ const unitTests = [
 // 2. Integration Smoke Tests (loads live pages & checks 600ms of WebGL rendering)
 const pageTests = [
   { name: "Demo: examples/showcase.html (Mode 1 Express)", url: "../examples/showcase.html" },
+  { name: "Demo: examples/showcase.html?mode=multilayer (Mode 7 Plot2D)", url: "../examples/showcase.html?mode=multilayer" },
+  { name: "Demo: examples/solar_defense.html", url: "../examples/solar_defense.html" },
   { name: "Demo: examples/index.html", url: "../examples/index.html" },
   { name: "Demo: examples/indexSim.html", url: "../examples/indexSim.html" },
-  { name: "Demo: tests/test.html (Naval CAD)", url: "../tests/test.html" }
+  { name: "Demo: tests/test.html (Naval CAD)", url: "../tests/test.html" },
+  { name: "Template: template/2DApp/index.html", url: "../template/2DApp/index.html" },
+  { name: "Template: template/3DApp/index.html", url: "../template/3DApp/index.html" },
+  { name: "Template: template/PlotApp/index.html", url: "../template/PlotApp/index.html" },
+  { name: "Demo: tests/ui_test.html (PenelopeUI Widgets)", url: "../tests/ui_test.html" },
+
 ];
+
 
 function runPageSmokeTest(url, settleMs = 700) {
   return new Promise((resolve, reject) => {

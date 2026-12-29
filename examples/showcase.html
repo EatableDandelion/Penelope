@@ -48,7 +48,7 @@
       MouseButton, Geometry2D, PassID,
       ShaderID, ShaderFlag, Uniform, CameraOrigin, Color, Curve
     } from "../Penelope.js";
-    import { DeformableTerrain, MarchingSquares } from "../src/cad/MarchingSquares.js";
+    import { DeformableTerrain } from "../src/geometry/MarchingSquares.js";
     import { Vec3 } from "../src/core/Math/Vec.js";
 
     const selectEl = document.getElementById("mode-select");
@@ -208,7 +208,7 @@
 
           shadow1D.clear();
           shadow1D.submitBox(moverTr.getModelMatrix(), 0.325, 0.325);
-          MarchingSquares.submitShadows(shadow1D, terrain, "gpu");
+          terrain.mesher.submitShadows(shadow1D, terrain, "gpu");
 
           debug.drawLightGizmo(torch);
           gfx.submit(floorMesh, floorMat, floorTr);

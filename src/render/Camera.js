@@ -59,6 +59,7 @@ export class Camera
     this.height = height;
     this.pixelRatio = pixelRatio;
     this.projDirty = true;
+    this.viewDirty = true;
   }
 
   setPerspective(fovDeg = this.fovDeg, near = this.near, far = this.far) 

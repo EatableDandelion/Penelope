@@ -21,10 +21,9 @@ export class AssetManager
   }
 
 
-  async loadShader(basePath, defines = "")
+  async loadShader(basePath, defines = "", customText = null)
   {
-    const canonicalDefines = AssetManager.normalizeDefines(defines);
-    const cacheKey = canonicalDefines ? `${basePath}|${canonicalDefines}` : basePath
+    const cacheKey = AssetManager._shaderCacheKey(basePath, defines, customText);
     const cached = this.shaders.get(cacheKey);
     if(cached) return cached;
 
@@ -43,7 +42,8 @@ export class AssetManager
 
       const [vsSrc, fsSrc] = await Promise.all([vsRes.text(), fsRes.text()]);
 
-      const shader = this.gfx.createShader(vsSrc, fsSrc, canonicalDefines);
+      const canonicalDefines = AssetManager.normalizeDefines(defines);
+      const shader = this.gfx.createShader(vsSrc, fsSrc, canonicalDefines, customText);
 
       this.shaders.set(cacheKey, shader);
       this.pending.delete(key);
@@ -109,10 +109,10 @@ async loadTexture(path, desc = new TextureDesc(), flipY = true)
     return new URL(path, ENGINE_ROOT).href;
   }
 
-  getShader(basePath, defines = "")
+  getShader(basePath, defines = "", customText = null)
   {
     const canonicalDefines = AssetManager.normalizeDefines(defines);
-    const cacheKey = canonicalDefines ? `${basePath}|${canonicalDefines}` : basePath;
+    const cacheKey = AssetManager._shaderCacheKey(basePath, defines, customText);
 
     const shader = this.shaders.get(cacheKey);
 
@@ -151,7 +151,7 @@ async loadTexture(path, desc = new TextureDesc(), flipY = true)
         if(typeof entry === "string")
           tasks.push(this.loadShader(entry));
         else
-          tasks.push(this.loadShader(entry.path, entry.defines || ""));
+          tasks.push(this.loadShader(entry.path, entry.defines || "", entry.customText ?? null));
       }
     }
 
@@ -199,6 +199,20 @@ async loadTexture(path, desc = new TextureDesc(), flipY = true)
 
     return Array.from(unique).sort().join("\n");
   }
+
+  //To save a shader as a key
+  static _shaderCacheKey(basePath, defines = "", customText = null)
+  {
+    const canonicalDefines = AssetManager.normalizeDefines(defines);
+    const customStr = customText
+      ? (typeof customText === "string"
+          ? customText
+          : `${customText.uniforms ?? customText.custom_uniforms ?? ""}|${customText.shader_body ?? customText.custom_shader_body ?? ""}`)
+      : "";
+    return `${basePath}|${canonicalDefines}|${customStr}`;
+  }
+
+
 
   destroy()
   {

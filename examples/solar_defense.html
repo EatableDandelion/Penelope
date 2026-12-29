@@ -57,7 +57,7 @@
 
   <script type="module">
     import { Penelope, PnlpConfig, KeyCode, MouseButton, PassID, UniformType } from "../Penelope.js";
-    import { DeformableTerrain, MarchingSquares } from "../src/cad/MarchingSquares.js";
+    import { DeformableTerrain } from "../src/geometry/MarchingSquares.js";
     import { Vec3 } from "../src/core/Math/Vec.js";
 
     const waveEl = document.getElementById("wave");
@@ -387,7 +387,7 @@
 
           // Check terrain impact via MarchingSquares.raycast
           const wallHit = stepLen > 1e-5
-            ? MarchingSquares.raycast(terrain, b.entity.x, b.entity.y, stepX / stepLen, stepY / stepLen, stepLen)
+            ? terrain.raycast(b.entity.x, b.entity.y, stepX / stepLen, stepY / stepLen, stepLen)
             : null;
 
           if (wallHit) {
@@ -489,7 +489,7 @@
 
       // 8. Feed 1D Polar Shadows (Marching Squares Wall Contours + Entities)
       shadow1D.clear();
-      MarchingSquares.submitShadows(shadow1D, terrain, "gpu");
+      terrain.mesher.submitShadows(shadow1D, terrain, "gpu");
       shadow1D.addCircleShadow(player.x, player.y, 0.28);
       for (const e of enemies) {
         shadow1D.addCircleShadow(e.entity.x, e.entity.y, e.radius * 0.85);

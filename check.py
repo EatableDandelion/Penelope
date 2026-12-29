@@ -8,7 +8,15 @@ IMPORT_RE = re.compile(r"""(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+
 errors = []
 
 # 1. Scan all JS files for broken relative imports
-js_files = [ROOT / "Penelope.js", *ROOT.glob("src/**/*.js"), *ROOT.glob("examples/**/*.js")]
+# 1. Scan all JS files for broken relative imports
+js_files = [
+    ROOT / "Penelope.js",
+    *ROOT.glob("src/**/*.js"),
+    *ROOT.glob("examples/**/*.js"),
+    *ROOT.glob("template/**/*.js"),
+    *ROOT.glob("tests/**/*.js")
+]
+
 for js_file in js_files:
     if not js_file.exists():
         continue

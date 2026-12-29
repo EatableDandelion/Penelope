@@ -8,7 +8,7 @@ import { Color } from './src/core/Color.js';
 import { Input, KeyCode, MouseButton } from './src/core/Input.js';
 import { AssetManager } from './src/core/AssetManager.js';
 
-import { Shader } from './src/render/Shader.js';
+import { Custom_Shader_Text, Shader } from './src/render/Shader.js';
 import { Mesh, AttribLoc } from './src/render/Mesh.js';
 import { Material, UniformList, UniformType, PassID, UBO } from './src/render/Material.js';
 import { Transform, Transform2D } from './src/render/Transform.js';
@@ -32,11 +32,11 @@ import { GPUPicker } from './src/pipelines/Picker.js';
 import { QuickEntity, installExpressMode } from './src/pipelines/Express.js';
 
 import { Plot2D, Curve } from './src/plot/Plot2D.js';
-
+import { UITheme, PenelopeUI } from './src/ui/PenelopeUI.js'
 
 export 
 {
-  Shader, Mesh, AttribLoc, Light, LightType, LightUBO, DebugDraw,
+  Custom_Shader_Text, Shader, Mesh, AttribLoc, Light, LightType, LightUBO, DebugDraw,
   Geometry2D, Material, UniformList, UniformType, PassID, UBO,
   Transform, Transform2D, Camera, Camera2D, ProjectionType, Renderer, 
   wrapGLDebug, assertFinite, 
@@ -46,7 +46,7 @@ export
   Texture, TextureDesc, TextureFormat, TextureWrap, TextureFilter,
   PostPass, PostProcess, ShaderPass, BloomPass, Shadow1D, GPUPicker,
   ShaderID, ShaderFlag, Uniform, CameraOrigin, GlobalParam, DrawMode, 
-  BufferUsage, Plot2D, Curve, Color
+  BufferUsage, Plot2D, Curve, Color, UITheme, PenelopeUI
 };
 
 
@@ -113,6 +113,7 @@ export class Penelope
     this.managedResources = new Set();
     this.assets = null;
     installExpressMode(this);
+    this.ui = null;
   }
 
   runApp(app) 
@@ -338,11 +339,15 @@ export class Penelope
     if(timeSeconds !== null)
       this.setGlobalParameter("time", timeSeconds);
 
+    if(this.ui) this.ui.begin();
+
     return vp;
   }
 
   endFrame(camera)
   {
+    if(this.ui) this.ui.flush();
+
     for(let i = 0; i<this.batches.length; i++)
       this.batches[i].flush();
 
@@ -422,9 +427,9 @@ export class Penelope
     return new Transform();
   }
 
-  createShader(vs, fs, defines = "") 
+  createShader(vs, fs, defines = "", customText = null) 
   { 
-    return this.trackResource(new Shader(this.gl, vs, fs, this.maxLights, defines)); 
+    return this.trackResource(new Shader(this.gl, vs, fs, this.maxLights, defines, customText)); 
   }
 
   createMesh(drawStyle = DrawMode.TRIANGLES, usage = BufferUsage.STATIC_DRAW)
@@ -619,6 +624,19 @@ export class Penelope
     return batch;
   }
 
+  createUI(uiShader, maxBoxes = 256, theme = UITheme.SLATE)
+  {
+    const shader = uiShader ?? (this.assets ? this.assets.getShader(ShaderID.UI_ROUNDED) : null);
+    if(!shader)
+      throw new Error("Penelope.createUI: could not load shader");
+
+    if(this.ui) this.ui.destroy();
+
+    this.ui = new PenelopeUI(this, this.input, shader, maxBoxes, theme);
+
+    return this.ui;
+  }
+
   bake(source, width = 512, height = 512, options = {})
   {
     return this.trackResource(this.renderer.bake(source, width, height, options));
@@ -656,6 +674,109 @@ export class Penelope
   clearLights()
   {
     this.renderer.clearLights();
+  }
+
+  addButton(x, y, w, h, r = 1, title = "")
+  {
+    if(!this.ui)
+    {
+      console.warn(`Penelope.addButton: ui has not been created.`);
+      return false;
+    }
+
+    return this.ui.addButton(x, y, w, h, r, title);
+  }
+
+  addSlider(x, y, w, h, minVal = 0, maxVal = 1, val = 0.5*(maxVal+minVal), step = (maxVal - minVal)*0.1, r = 1, infinite = false, title = "")
+  {
+    if(!this.ui)
+    {
+      console.warn(`Penelope.addSlider: ui has not been created.`);
+      return val;
+    }
+
+    return this.ui.addSlider(x, y, w, h, minVal, maxVal, val, step, r, infinite, title);
+  }
+
+  addProgressBar(x, y, w, h, minVal = 0, maxVal = 1, val = 0.5*(maxVal+minVal), r = Math.min(w*0.5, h*0.5), title = "")
+  {
+    if(!this.ui)
+    {
+      console.warn(`Penelope.addProgressBar: ui has not been created.`);
+      return val;
+    }
+
+    return this.ui.addProgressBar(x, y, w, h, minVal, maxVal, val, r, title);
+  }
+
+  addKnob(x, y, r, minVal = 0, maxVal = 1, value = 0.5, infinite = false, title = "", verticalHandle = false)
+  {
+    if(!this.ui)
+    {
+      console.warn(`Penelope.addKnob: ui has not been created.`);
+      return value;
+    }
+
+    return this.ui.addKnob(x, y, r, minVal, maxVal, value, infinite, title, verticalHandle);
+  }
+
+  addWeathervane(x, y, r, minVal = 0, maxVal = 1, value = 0.5, title = "", nLabels = 4)
+  {
+    if(!this.ui)
+    {
+      console.warn(`Penelope.addWeathervane: ui has not been created.`);
+      return value;
+    }
+
+    return this.ui.addWeathervane(x, y, r, minVal, maxVal, value, title, nLabels);
+  }
+
+  addToggle(x, y, w, h, position = false, title = "")
+  {
+    if(!this.ui)
+    {
+      console.warn(`Penelope.addToggle: ui has not been created.`);
+      return position;
+    }
+
+    return this.ui.addToggle(x, y, w, h, position, title);
+  }
+
+  addFoldableMenu(x, y, w, headerH, bodyH, open = true, r = 6, title = "")
+  {
+    if(!this.ui)
+    {
+      console.warn(`Penelope.addFoldableMenu: ui has not been created.`);
+      return open;
+    }
+
+    return this.ui.addFoldableMenu(x, y, w, headerH, bodyH, open, r, title);
+  }
+
+  addSparkline(x, y, w, h, data, n, r = Math.min(w*0.5,h*0.5), title = "", stats = true)
+  {
+    if(!this.ui)
+    {
+      console.warn(`Penelope.addSparkline: ui has not been created.`);
+      return;
+    }
+
+    this.ui.addSparkline(x, y, w, h, data, n, r, title, stats);
+  }
+
+  add2DPad(x, y, w, h, minVal, maxVal, val, r = 5, title = "", infinite = false)
+  {
+    if(!this.ui)
+    {
+      console.warn(`Penelope.add2DPad: ui has not been created.`);
+    }
+
+    this.ui.add2DPad(x, y, w, h, minVal, maxVal, val, r, title, infinite);
+  }
+
+  setUITheme(theme)
+  {
+    if(this.ui) this.ui.setTheme(theme);
   }
 
   submit(mesh, material, model = null, uniformList = null) 
@@ -743,6 +864,12 @@ export class Penelope
       this.gbuffer.destroy();
       this.gbuffer = null;
     }
+    if(this.ui)
+    {
+      this.ui.destroy();
+      this.ui = null;
+    }
+
     for(let i = 0; i<this.batches.length; i++)
       this.batches[i].destroy();
     this.batches.length = 0;

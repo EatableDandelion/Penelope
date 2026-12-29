@@ -140,7 +140,16 @@ vec3 computeLighting(vec3 worldPos, vec3 N, vec3 V, vec3 albedo, float shininess
 
 let nextShaderID = 1;
 
-function preprocessShader(src, maxLights = 8, defines = "")
+export class Custom_Shader_Text
+{
+  constructor(body = "", uniforms = "")
+  {
+    this.shader_body = body;
+    this.uniforms = uniforms;
+  }
+}
+
+function preprocessShader(src, maxLights = 8, defines = "", customText = null)
 {
   let out = src.replace(/^\r?\n/, '');
   if (defines)
@@ -148,6 +157,21 @@ function preprocessShader(src, maxLights = 8, defines = "")
     // Insert defines immediately after the #version 300 es line
     out = out.replace(/^(#version\s+300\s+es\s*\r?\n)/, `$1${defines}\n`);
   }
+    if (customText)
+  {
+    const uniforms = typeof customText === "string" ? "" : (customText.uniforms ?? customText.custom_uniforms ?? "");
+    const body = typeof customText === "string" ? customText : (customText.shader_body ?? customText.custom_shader_body ?? "");
+
+
+    out = out.replace("//CUSTOM_UNIFORMS", uniforms);
+    if (body)
+    {
+      out = out.replace(/^(#version\s+300\s+es\s*\r?\n)/, `$1#define CUSTOM_SHADER_ACTIVE\n`)
+               .replace("//CUSTOM_SHADER_BODY", body);
+    }
+  }
+
+
   return out.replace(/^\s*#include\s+"Lighting"\s*$/gm, LIGHTING_GLSL)
             .replace(/^\s*#include\s+"GlobalUBO"\s*$/gm, GLSL_GLOBAL_UBO)
             .replace(/^\s*#include\s+"LightUBO"\s*$/gm, buildLightUBO(maxLights));
@@ -164,7 +188,7 @@ function buildLightUBO(maxLights = 8)
 export class Shader
 {
   constructor(gl, vsSource, fsSource, maxLights = 8, 
-              defines = "", modelNames = ["u_model"])
+              defines = "", customFS = "", modelNames = ["u_model"])
   {
     this.gl = gl;
     this.id = nextShaderID++;
@@ -174,7 +198,7 @@ export class Shader
     this.glProgramID = gl.createProgram();
 
     let vs = this.createShaderPhase(gl, vsSource, gl.VERTEX_SHADER, maxLights, defines);
-    let fs = this.createShaderPhase(gl, fsSource, gl.FRAGMENT_SHADER, maxLights, defines);
+    let fs = this.createShaderPhase(gl, fsSource, gl.FRAGMENT_SHADER, maxLights, defines, customFS);
 
     gl.linkProgram(this.glProgramID);
   
@@ -367,9 +391,9 @@ export class Shader
       console.warn("Undefined uniform type: " + type);
   }
   
-  createShaderPhase(gl, src, type, maxLights, defines)
+  createShaderPhase(gl, src, type, maxLights, defines, customText = null)
   {
-    const cleanSrc = preprocessShader(src.replace(/^\r?\n/, ''), maxLights, defines);
+    const cleanSrc = preprocessShader(src.replace(/^\r?\n/, ''), maxLights, defines, customText);
     let idx = gl.createShader(type);
     gl.shaderSource(idx, cleanSrc);
     gl.compileShader(idx);

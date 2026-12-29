@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>PenelopeUI — All Widgets Showcase</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0c1018; }
+    canvas { display: block; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <canvas id="gl-canvas"></canvas>
+
+  <script type="module">
+    import {
+      Penelope, PnlpConfig, AssetManager,
+      CameraOrigin, PassID, ShaderID, TextAlignment
+    } from "../Penelope.js";
+
+    const cfg = new PnlpConfig();
+    cfg.debug = true;
+
+    const gfx = new Penelope("#gl-canvas", cfg);
+    const input = gfx.createInput();
+    const assets = new AssetManager(gfx);
+    gfx.useAssets(assets);
+
+    const hudCam = gfx.createCamera2D({
+      origin: CameraOrigin.BOTTOM_LEFT,
+      clearColor: [0.06, 0.08, 0.13, 1.0]
+    });
+
+    gfx.setRenderLayer([
+      { passes: [PassID.HUD], camera: hudCam, postProcess: false }
+    ]);
+
+    await assets.loadAll({
+      shaders: [ShaderID.UI_ROUNDED, ShaderID.TEXT_INSTANCED]
+    });
+
+    const ui = gfx.createUI();
+
+    const themeNames = ["SLATE", "AMBER", "LIGHT", "EMERALD", "CRIMSON", "BLUEPRINT"];
+    let themeIdx = 0;
+
+    let clicks = 0;
+    let menuOpen = true;
+    let animateWave = true;
+
+    let speed = 1.5;
+    let jogValue = 0.0;
+    let gainKnob = 0.65;
+    let heading = 0.25;
+    const padXY = new Float32Array([0.0, 0.0]);
+
+    const sparkCount = 48;
+    const sparkData = new Float32Array(sparkCount);
+    for (let i = 0; i < sparkCount; i++)
+      sparkData[i] = 0.5 + 0.4 * Math.sin(i * 0.25);
+
+    let statusText = "Drag Gain knob (circular) & XY Pad to shape the Sparkline";
+
+    gfx.loop((dt, t) =>
+    {
+      const w = gfx.canvas.clientWidth;
+      const h = gfx.canvas.clientHeight;
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+
+      // Update live telemetry data: Gain scales amplitude, padXY[0] shifts harmonic freq, padXY[1] shifts bias
+      if (animateWave)
+      {
+        heading = (heading + dt * speed * 0.12) % 1.0;
+        const harmonicFreq = 6.0 + padXY[0] * 5.0;
+        const bias = padXY[1] * 0.45;
+        const wave = Math.sin(t * speed * 2.5) + 0.45 * Math.cos(t * harmonicFreq);
+
+        for (let i = 0; i < sparkCount - 1; i++)
+          sparkData[i] = sparkData[i + 1];
+        sparkData[sparkCount - 1] = 0.5 + bias + gainKnob * 0.35 * wave;
+      }
+
+      // --- Left Column: Foldable Menu with Buttons & Toggle ---
+      const leftX = cx - 290;
+      menuOpen = gfx.addFoldableMenu(leftX, cy + 160, 230, 38, 235, menuOpen, 8, "Controls");
+      if (menuOpen)
+      {
+        if (gfx.addButton(leftX, cy + 110, 200, 38, 10, `Clicked: ${clicks}`))
+        {
+          clicks++;
+          statusText = `Button clicked (${clicks}x)`;
+        }
+
+        if (gfx.addButton(leftX, cy + 60, 200, 38, 19, `Theme: ${themeNames[themeIdx]}`))
+        {
+          themeIdx = (themeIdx + 1) % themeNames.length;
+          gfx.setUITheme(themeIdx);
+          statusText = `Switched theme to ${themeNames[themeIdx]}`;
+        }
+
+        animateWave = gfx.addToggle(leftX - 55, cy + 10, 54, 26, animateWave, "Anim");
+
+        if (gfx.addButton(leftX, cy - 42, 200, 36, 4, "Reset All"))
+        {
+          clicks = 0;
+          speed = 1.5;
+          jogValue = 0.0;
+          gainKnob = 0.65;
+          padXY[0] = 0.0;
+          padXY[1] = 0.0;
+          statusText = "All widgets reset";
+        }
+      }
+
+      // --- Center Column: Sliders, Progress Bar & Sparkline ---
+      speed = gfx.addSlider(cx, cy + 140, 240, 14, 0.0, 5.0, speed, 0.0, 7, false, "Speed");
+      jogValue = gfx.addSlider(cx, cy + 65, 240, 14, -2.0, 2.0, jogValue, 0.1, 7, true, "Jog Offset");
+      gfx.addProgressBar(cx, cy - 10, 240, 16, 0.0, 5.0, speed, 8, "Speed Ratio");
+      gfx.addSparkline(cx, cy - 115, 240, 75, sparkData, sparkCount, 8, "Live Signal", true);
+
+      // --- Right Column: Circular-Handled Knob, Weathervane & 2D Pad ---
+      const rightX = cx + 290;
+      gainKnob = gfx.addKnob(rightX - 65, cy + 125, 30, 0.0, 1.0, gainKnob, false, "Gain", false);
+      gfx.addWeathervane(rightX + 65, cy + 125, 30, 0.0, 1.0, heading, "Phase", 4);
+      gfx.add2DPad(rightX, cy - 65, 160, 160, -1.0, 1.0, padXY, 8, "Freq / Bias", false);
+
+      // Header Status
+      ui.submitText(statusText, cx, cy + 215, TextAlignment.CENTER, ui.textColor);
+    }, hudCam);
+  </script>
+</body>
+</html>
+

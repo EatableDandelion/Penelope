@@ -30,6 +30,14 @@ uniform float u_shininess;
   uniform float u_normalScale;
 #endif
 
+//CUSTOM_UNIFORMS
+
+#ifndef CUSTOM_SHADER_ACTIVE
+void shadeSurface(inout vec4 baseColor, inout vec3 N, inout float shininess, vec2 uv, vec3 worldPos, vec3 V) {}
+#endif
+
+//CUSTOM_SHADER_BODY
+
 layout(location = 0) out vec4 fragColor;
 #ifdef DEFERRED_PASS
   layout(location = 1) out vec4 out_gNormal;
@@ -83,11 +91,14 @@ void main()
     baseColor *= texture(u_albedoMap, uv);
   #endif
 
+  float shininess = u_shininess;
+  shadeSurface(baseColor, N, shininess, uv, v_worldPos, V);
+
   #ifdef DEFERRED_PASS
-    fragColor = vec4(baseColor.rgb, clamp(u_shininess / 256.0, 0.0, 1.0));
+    fragColor = vec4(baseColor.rgb, clamp(shininess / 256.0, 0.0, 1.0));
     out_gNormal = vec4(N, 1.0);
   #else
-    vec3 lit = computeLighting(v_worldPos, N, V, baseColor.rgb, u_shininess, u_ambient, uv, TBN);
+    vec3 lit = computeLighting(v_worldPos, N, V, baseColor.rgb, shininess, u_ambient, uv, TBN);
     fragColor = vec4(lit, baseColor.a);
   #endif
 }

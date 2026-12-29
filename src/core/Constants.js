@@ -7,7 +7,8 @@ export const ShaderID = Object.freeze({
   DEBUG: "Shaders/debug",
   PICK_ID: "Shaders/pick_id",
   LINE_INSTANCED: "Shaders/line_instanced",
-  TEXT_INSTANCED: "Shaders/text_instanced"
+  TEXT_INSTANCED: "Shaders/text_instanced",
+  UI_ROUNDED: "Shaders/ui_rounded"
 });
 
 export const ShaderFlag = Object.freeze({

@@ -441,6 +441,7 @@ export class Renderer
       while(j >= 0) 
       {
         const curMat = this.renderQueue[j].material;
+        if(curMat.passID === PassID.HUD && keyMat.passID === PassID.HUD) break;
         const cmp = (curMat.passID - keyMat.passID) ||
           (curMat.shader.id - keyMat.shader.id) ||
           (curMat.id - keyMat.id);

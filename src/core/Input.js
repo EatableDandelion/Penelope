@@ -240,6 +240,17 @@ export class Input
     return this.wheelX !== 0 || this.wheelY !== 0;
   }
 
+  getMouseX()
+  {
+    return this.mX;
+  }
+
+  getMouseY()
+  {
+    const h = this.pointerTarget.clientHeight || this.pointerTarget.height || 0;
+    return h - this.mY;
+  }
+
   endFrame()
   {
     this.kPressed.fill(0);
