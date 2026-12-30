@@ -1,1 +1,5 @@
 *.swp
+
+handoff.txt
+check.py
+run.sh

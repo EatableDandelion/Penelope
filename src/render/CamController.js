@@ -2,6 +2,7 @@
 import { Vec3 } from '../core/Math/Vec.js'
 import { KeyCode, MouseButton } from "../core/Input.js"
 import { ProjectionType } from "./Camera.js"
+import { Z_UP } from "../core/Constants.js"
 
 const DEG2RAD = Math.PI / 180.0;
 const MIN_PITCH = -90.0 * DEG2RAD;
@@ -118,12 +119,14 @@ export class CamController
 
   getFlatForward(out)
   {
-    return out.set(Math.cos(this.yaw), Math.sin(this.yaw), 0.0);
+     return Z_UP ? out.set(Math.cos(this.yaw), Math.sin(this.yaw), 0.0) :
+                   out.set(Math.sin(this.yaw), 0.0, Math.cos(this.yaw));
   }
 
   getFlatRight(out)
   {
-    return out.set(Math.sin(this.yaw), -Math.cos(this.yaw), 0.0);
+    return Z_UP ? out.set(Math.sin(this.yaw), -Math.cos(this.yaw), 0.0) :
+                  out.set(Math.cos(this.yaw), 0.0, -Math.sin(this.yaw));
   }
 
   saveState(out = {})
@@ -283,8 +286,17 @@ export class CamController
     const cy = Math.cos(this.yaw);
     const sy = Math.sin(this.yaw);
 
-    this.forward.set(cp*cy, cp*sy, -sp);
-    this.right.set(sy, -cy, 0.0);
-    this.up.set(sp * cy, sp * sy, cp);
+    if(Z_UP)
+    {
+      this.forward.set(cp*cy, cp*sy, -sp);
+      this.right.set(sy, -cy, 0.0);
+      this.up.set(sp * cy, sp * sy, cp);
+    }
+    else
+    {
+      this.forward.set(cp*sy, -sp, cp*cy);
+      this.right.set(cy, 0.0, -sy);
+      this.up.set(sp * sy, cp, sp * cy);
+    }
   }
 }

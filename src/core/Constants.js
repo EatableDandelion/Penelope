@@ -1,5 +1,8 @@
 // @ts-check
 
+export const Z_UP = true;
+export const UP_VECTOR = Z_UP ? [0, 0, 1] : [0, 1, 0];
+
 export const ShaderID = Object.freeze({
   LIT: "Shaders/lit",
   UNLIT: "Shaders/unlit",

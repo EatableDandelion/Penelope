@@ -1,11 +1,12 @@
 import { Mat44 } from '../core/Math/Mat.js';
 import { Transform } from './Transform.js';
-import { CameraOrigin } from '../core/Constants.js';
+import { CameraOrigin, Z_UP, UP_VECTOR } from '../core/Constants.js';
 
 export const ProjectionType = Object.freeze({
   PERSPECTIVE:  1,
   ORTHOGRAPHIC: 2
 });
+
 
 export class Camera 
 {
@@ -91,9 +92,9 @@ export class Camera
     const ty = target.y ?? target[1];
     const tz = target.z ?? target[2];
 
-    let ux = up ? (up.x ?? up[0]) : 0.0;
-    let uy = up ? (up.y ?? up[1]) : 0.0;
-    let uz = up ? (up.z ?? up[2]) : 1.0;
+    let ux = up ? (up.x ?? up[0]) : UP_VECTOR[0];
+    let uy = up ? (up.y ?? up[1]) : UP_VECTOR[1];
+    let uz = up ? (up.z ?? up[2]) : UP_VECTOR[2];
 
     this.transform.setPosition(ex, ey, ez);
 
@@ -123,10 +124,20 @@ export class Camera
    
     if(r_norm < 1e-6)
     {
-      rx = -fz;  
-      ry = 0.0;  
-      rz = fx;  
-      r_norm = Math.sqrt(rx*rx + rz*rz);
+      if(Z_UP)
+      {
+        rx = -fz;  
+        ry = 0.0;  
+        rz = fx;  
+        r_norm = Math.sqrt(rx*rx + rz*rz);
+      }
+      else
+      {
+        rx = fy;  
+        ry = -fx;  
+        rz = 0.0;  
+        r_norm = Math.sqrt(rx*rx + ry*ry);
+      }
     }
 
     rx /= r_norm;
@@ -392,7 +403,7 @@ export class Camera2D extends Camera
       m[1] = 0.0; m[5] = 1.0; m[9]  = 0.0; m[13] = -cy;
       m[2] = 0.0; m[6] = 0.0; m[10] = 1.0; m[14] = -10.0;
       m[3] = 0.0; m[7] = 0.0; m[11] = 0.0; m[15] = 1.0;
-
+    
       this.viewDirty = false;
       this.transform.dirty = false;
     }

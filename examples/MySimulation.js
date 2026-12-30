@@ -1,9 +1,10 @@
-import { PlotSimulationApp } from "../src/apps/PlotSimApp.js";
-import { Color } from "../Penelope.js";
+import { App, Color, ShaderID, KeyCode } from "../Penelope.js";
 
-export class MySimulation extends PlotSimulationApp {
-  constructor() {
-    super("#gl-canvas", { fixedDt: 1 / 60, maxStepsPerFrame: 8 });
+export class MySimulation extends App
+{
+  constructor(canvasSelector = "#gl-canvas")
+  {
+    super(canvasSelector, true);
 
     // 1. Simulation parameters
     this.paramA = 1.5;
@@ -12,12 +13,18 @@ export class MySimulation extends PlotSimulationApp {
     // 2. Simulation state
     this.x = 1.0;
     this.v = 0.0;
+    this.paused = false;
   }
 
-  onInit() {
+  async init()
+  {
+    await this.assets.loadAll({
+      shaders: [ShaderID.LINE_INSTANCED, ShaderID.TEXT_INSTANCED, ShaderID.UI_ROUNDED]
+    });
 
-    // Setup Plot Panel(s)
-    this.plot = this.createPlot({
+    this.gfx.createUI();
+
+    this.plot = this.gfx.createPlot2D({
       x: 320,
       y: 60,
       width: 600,
@@ -27,34 +34,51 @@ export class MySimulation extends PlotSimulationApp {
     });
     this.plot.setYRange(-2.0, 2.0);
 
-    // Add Curves
     this.curveX = this.plot.addCurve("x", Color.CYAN, 1024);
     this.curveV = this.plot.addCurve("v", Color.ORANGE, 1024);
 
-    // Build UI Controls directly from JS
-    this.ui
-      .addSlider("Param A", "paramA", { min: 0.1, max: 5.0, step: 0.1 })
-      .addSlider("Param B", "paramB", { min: 0.0, max: 2.0, step: 0.05, resetOnChange: true })
-      .addButton("Reset", "reset");
-
-    this.onReset();
+    this.reset();
   }
 
-  onStep(dt, simTime) {
-    // Advance simulation math at fixedDt (zero allocations!)
+  reset()
+  {
+    this.time = 0.0;
+    this.x = 1.0;
+    this.v = 0.0;
+    this.plot.clear();
+  }
+
+  update(dt)
+  {
+    if (this.paused) return;
+
     const acc = -this.paramA * this.x - this.paramB * this.v;
     this.v += acc * dt;
     this.x += this.v * dt;
 
-    // Stream data to curves
-    this.curveX.addPoint(simTime, this.x);
-    this.curveV.addPoint(simTime, this.v);
+    this.curveX.addPoint(this.time, this.x);
+    this.curveV.addPoint(this.time, this.v);
   }
 
-  onReset() {
-    this.x = 1.0;
-    this.v = 0.0;
-    this.plot.clear();
+  render(alpha)
+  {
+    if (this.input.wasKeyPressed(KeyCode.Space)) this.paused = !this.paused;
+    if (this.input.wasKeyPressed(KeyCode.KeyR)) this.reset();
+
+    const h = this.gfx.canvas.clientHeight;
+    this.paramA = this.gfx.addSlider(150, h - 80, 200, 14, 0.1, 5.0, this.paramA, 0.1, 7, false, "Param A");
+
+    const prevB = this.paramB;
+    this.paramB = this.gfx.addSlider(150, h - 145, 200, 14, 0.0, 2.0, this.paramB, 0.05, 7, false, "Param B");
+    if (this.paramB !== prevB) this.reset();
+
+    if (this.gfx.addButton(150, h - 210, 200, 38, 8, this.paused ? "Resume (Space)" : "Pause (Space)"))
+      this.paused = !this.paused;
+
+    if (this.gfx.addButton(150, h - 260, 200, 38, 8, "Reset (R)"))
+      this.reset();
+
+    this.plot.render();
   }
 }
 

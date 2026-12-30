@@ -7,11 +7,14 @@ export class Transform
 {
   constructor()
   {
+    this.parent = null;
+    this.children = [];
     this.position = new Vec3();
     this.rotation = Quaternion.identity();
     this.scale = new Vec3(1,1,1);
-    this.model = Mat44.identity();
-    this.dirty = true;
+    this.worldModel = Mat44.identity();
+    this.localModel = Mat44.identity();
+    this.markDirty();
     this.temp = new Vec3();
     this.dq = new Quaternion();
   }
@@ -26,7 +29,7 @@ export class Transform
     this.position.x = x;  
     this.position.y = y;  
     this.position.z = z;  
-    this.dirty = true;
+    this.markDirty();
     return this;
   }
 
@@ -42,7 +45,7 @@ export class Transform
     this.position.x += x;  
     this.position.y += y;  
     this.position.z += z;  
-    this.dirty = true;
+    this.markDirty();
     return this;
   }
 
@@ -56,7 +59,7 @@ export class Transform
     {
       this.rotation = Quaternion.fromAxisAngle(angleRadOrQuat, axis, this.rotation);
     }
-    this.dirty = true;
+    this.markDirty();
     return this;
   }
 
@@ -72,7 +75,7 @@ export class Transform
       this.rotation.copyFrom(this.dq.multiplyTo(this.rotation));
     }
     this.rotation.normalize();
-    this.dirty = true;
+    this.markDirty();
     return this;
   }
 
@@ -81,13 +84,13 @@ export class Transform
     this.scale.x = sx;
     this.scale.y = sy;
     this.scale.z = sz;
-    this.dirty = true;
+    this.markDirty();
     return this;
   }
 
   updateModel() 
   {
-    const m = this.model.values;
+    const m = this.localModel.values;
     const q = this.rotation;
     const x = q.x, y = q.y, z = q.z, w = q.w;
 
@@ -124,6 +127,9 @@ export class Transform
     m[14] = this.position.z;
     m[15] = 1.0;
 
+    if(this.parent === null)
+      this.worldModel.values.set(m);
+
     this.dirty = false;
   }
 
@@ -132,8 +138,12 @@ export class Transform
     if(this.dirty)
     {
       this.updateModel();
+      if(this.parent !== null)
+      {
+        this.parent.getModelMatrix().multiply(this.localModel, this.worldModel);
+      }
     }
-    return this.model;
+    return this.worldModel;
   }
 
   getForward(out = null)
@@ -156,16 +166,46 @@ export class Transform
     res.set(0,0,1);
     return this.rotation.rotateVectorTo(res, res);
   }
+
+  attach(transform)
+  {
+    if(!transform || transform === this) return this;
+    transform.detach();
+    this.children.push(transform);
+    transform.parent = this;
+    transform.markDirty();
+    return this;
+  }
+
+  detach()
+  {
+    if(this.parent === null) return;
+    const idx = this.parent.children.indexOf(this);
+    if(idx !== -1) this.parent.children.splice(idx, 1);
+    this.parent = null;
+    this.markDirty();
+    return this;
+  }
+
+  markDirty()
+  {
+    this.dirty = true;
+    for(let i = 0; i<this.children.length; i++)
+      this.children[i].markDirty();
+  }
 }
 
 export class Transform2D
 {
   constructor()
   {
+    this.parent = null;
+    this.children = [];
     this.position = new Vec3();
     this.rotation = Complex.identity();
     this.scale = new Vec2(1,1);
-    this.model = Mat44.identity();
+    this.worldModel = Mat44.identity();
+    this.localModel = Mat44.identity();
     this.dirty = true;
     this.temp = new Vec2();
     this.dq = new Complex();
@@ -176,7 +216,7 @@ export class Transform2D
     this.position.x = x;  
     this.position.y = y;  
     this.position.z = z;  
-    this.dirty = true;
+    this.markDirty();
     return this;
   }
 
@@ -191,7 +231,7 @@ export class Transform2D
     }
     this.position.x += x;  
     this.position.y += y;  
-    this.dirty = true;
+    this.markDirty();
     return this;
   }
 
@@ -205,7 +245,7 @@ export class Transform2D
     {
       this.rotation = Complex.fromAngle(angleRad, this.rotation);
     }
-    this.dirty = true;
+    this.markDirty();
     return this;
   }
 
@@ -214,7 +254,7 @@ export class Transform2D
     this.dq = Complex.fromAngle(angleRad, this.dq);
     this.rotation.multiplyTo(this.dq);
     this.rotation.normalize();
-    this.dirty = true;
+    this.markDirty();
     return this;
   }
 
@@ -222,13 +262,13 @@ export class Transform2D
   {
     this.scale.x = sx;
     this.scale.y = sy;
-    this.dirty = true;
+    this.markDirty();
     return this;
   }
 
   updateModel() 
   {
-    const m = this.model.values;
+    const m = this.localModel.values;
     const c = this.rotation.r;
     const s = this.rotation.i;
 
@@ -242,6 +282,9 @@ export class Transform2D
     m[13] = this.position.y;
     m[14] = this.position.z;
 
+    if(this.parent === null)
+      this.worldModel.values.set(m);
+
     this.dirty = false;
   }
 
@@ -250,8 +293,12 @@ export class Transform2D
     if(this.dirty)
     {
       this.updateModel();
+      if(this.parent !== null)
+      {
+        this.parent.getModelMatrix().multiply(this.localModel, this.worldModel);
+      }
     }
-    return this.model;
+    return this.worldModel;
   }
 
   getForward(out = null)
@@ -273,5 +320,32 @@ export class Transform2D
     let res = out || new Vec3();
     res.set(0,0,1);
     return res;
+  }
+
+  attach(transform)
+  {
+    if(!transform || transform === this) return this;
+    transform.detach();
+    this.children.push(transform);
+    transform.parent = this;
+    transform.markDirty();
+    return this;
+  }
+
+  detach()
+  {
+    if(this.parent === null) return;
+    const idx = this.parent.children.indexOf(this);
+    if(idx !== -1) this.parent.children.splice(idx, 1);
+    this.parent = null;
+    this.markDirty();
+    return this;
+  }
+
+  markDirty()
+  {
+    this.dirty = true;
+    for(let i = 0; i<this.children.length; i++)
+      this.children[i].markDirty();
   }
 }

@@ -1,7 +1,7 @@
 // @ts-check
 import { wrapGLDebug, assertFinite } from './src/core/GLDebug.js';
 import {
-  ShaderID, ShaderFlag, Uniform, CameraOrigin,
+  Z_UP, UP_VECTOR, ShaderID, ShaderFlag, Uniform, CameraOrigin,
   GlobalParam, DrawMode, BufferUsage
 } from './src/core/Constants.js';
 import { Color } from './src/core/Color.js';
@@ -33,10 +33,11 @@ import { QuickEntity, installExpressMode } from './src/pipelines/Express.js';
 
 import { Plot2D, Curve } from './src/plot/Plot2D.js';
 import { UITheme, PenelopeUI } from './src/ui/PenelopeUI.js'
+import { App } from './src/apps/App.js'
 
 export 
 {
-  Custom_Shader_Text, Shader, Mesh, AttribLoc, Light, LightType, LightUBO, DebugDraw,
+  Custom_Shader_Text, Shader, Mesh, AttribLoc, Light, LightType, LightUBO, DebugDraw, Z_UP, UP_VECTOR,
   Geometry2D, Material, UniformList, UniformType, PassID, UBO,
   Transform, Transform2D, Camera, Camera2D, ProjectionType, Renderer, 
   wrapGLDebug, assertFinite, 
@@ -46,7 +47,7 @@ export
   Texture, TextureDesc, TextureFormat, TextureWrap, TextureFilter,
   PostPass, PostProcess, ShaderPass, BloomPass, Shadow1D, GPUPicker,
   ShaderID, ShaderFlag, Uniform, CameraOrigin, GlobalParam, DrawMode, 
-  BufferUsage, Plot2D, Curve, Color, UITheme, PenelopeUI
+  BufferUsage, Plot2D, Curve, Color, UITheme, PenelopeUI, App
 };
 
 

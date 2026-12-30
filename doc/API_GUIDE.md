@@ -2,9 +2,9 @@
 
 ## 1. Core Architecture & Mental Model
 * **Coordinate System**: Right-handed **Z-up** (`+X` right/forward identity, `+Y` left, `+Z` up).
-* **Facade Pattern**: `Penelope` (`gfx`) accepts a canvas element or CSS selector (`new Penelope("#gl-canvas")`) and serves as the single entry point for creating resources/subsystems (`createCamera`, `createCamera2D`, `createTransform3D`, `createTransform2D`, `createInstancedBatch`, `createLineBatch`, `createTextBatch`, `createMesh`, `createMaterial`, `createUnlitMaterial`, `createLitMaterial`, `createTexture`, `createLight`, `createRenderTarget`, `createPlot2D`, `createInput`, `createDebugDraw`, `createShadow1D`, `createPostProcess`, `createBloomPass`, `createPicker`) and driving the frame loop (`beginFrame`, `endFrame`, `loop`, `stop`).
-* **Unified Resource Lifecycle**: All GPU resources created via `gfx` (`Mesh`, `Material`, `Shader`, `Texture`, `RenderTarget`, `Plot2D`, `GPUPicker`, `bake`, `bakeNormalFromHeight`) are tracked in `gfx.managedResources` and automatically freed on `gfx.destroy()` (while still supporting early manual `.destroy()` calls safely).
-* **Zero Per-Frame Heap Allocations**: Reuse `Transform`, `Material`, `Color`, typed arrays, scratch draw commands (`batch.draw(cmd)`), and `UniformList` instances across frames; `gfx.endFrame()` (or `gfx.loop()`) automatically flushes batches & `DebugDraw`, routes `PostProcess` / render layers, and resets `Input` accumulators.
+* **Facade Pattern**: `Penelope` (`gfx`) accepts a canvas element or CSS selector (`new Penelope("#gl-canvas")`) and serves as the single entry point for creating resources/subsystems (`createCamera`, `createCamera2D`, `createTransform3D`, `createTransform2D`, `createInstancedBatch`, `createLineBatch`, `createTextBatch`, `createMesh`, `createMaterial`, `createUnlitMaterial`, `createLitMaterial`, `createTexture`, `createLight`, `createRenderTarget`, `createPlot2D`, `createUI`, `createInput`, `createDebugDraw`, `createShadow1D`, `createPostProcess`, `createBloomPass`, `createPicker`) and driving the frame loop (`beginFrame`, `endFrame`, `loop`, `runApp`, `stop`).
+* **Unified Resource Lifecycle**: All GPU resources created via `gfx` (`Mesh`, `Material`, `Shader`, `Texture`, `RenderTarget`, `Plot2D`, `PenelopeUI`, `GPUPicker`, `bake`, `bakeNormalFromHeight`) are tracked in `gfx.managedResources` and automatically freed on `gfx.destroy()` (while still supporting early manual `.destroy()` calls safely).
+* **Zero Per-Frame Heap Allocations**: Reuse `Transform`, `Material`, `Color`, typed arrays, scratch draw commands (`batch.draw(cmd)`), and `UniformList` instances across frames; `gfx.endFrame()` (or `gfx.loop()`) automatically flushes batches, `PenelopeUI`, & `DebugDraw`, routes `PostProcess` / render layers, and resets `Input` accumulators.
 * **Two Render Pipelines + Multi-Layer Routing**:
   * **Forward** (`ForwardPipeline`, `cfg.deferred = false`, default): Renders sorted passes (`BACKGROUND` -> `OPAQUE` -> `CUTOUT` -> `TRANSPARENT` -> `HUD`).
   * **Deferred** (`DeferredPipeline`, `cfg.deferred = true` + `gfx.initDeferred(...)`): Renders `OPAQUE` & `CUTOUT` geometry into MRT `GBuffer` (Albedo+Shininess, World Normal, Depth24), runs a fullscreen lighting pass, blits depth to the target framebuffer, and then renders Forward `TRANSPARENT` / `HUD` passes on top.
@@ -18,7 +18,7 @@ import {
   Penelope, PnlpConfig, AssetManager, CamController,
   ShaderID, Color
 } from "./Penelope.js";
-import { Vec3 } from "./Math/Vec.js";
+import { Vec3 } from "./src/core/Math/Vec.js";
 
 const cfg = new PnlpConfig();
 cfg.debug = true; // Wraps WebGL2 calls with GLDebug finite/error checks
@@ -78,7 +78,7 @@ import {
   CameraOrigin, GlobalParam, PassID
 } from "./Penelope.js";
 
-// ShaderID: LIT, UNLIT, DEBUG, PICK_ID, LINE_INSTANCED, TEXT_INSTANCED, DEFERRED_LIGHT, POST_TONEMAP, ...
+// ShaderID: LIT, UNLIT, DEBUG, PICK_ID, LINE_INSTANCED, TEXT_INSTANCED, UI_ROUNDED, DEFERRED_LIGHT, POST_TONEMAP, ...
 // ShaderFlag: ALBEDO_MAP, NORMAL_MAP, HEIGHT_MAP, INSTANCED, DEFERRED_PASS
 // Uniform: COLOR, AMBIENT, SHININESS, ALBEDO_MAP, NORMAL_MAP, HEIGHT_MAP, MODEL, ...
 // CameraOrigin: CENTER ("center"), BOTTOM_LEFT ("bottom-left")
@@ -87,7 +87,7 @@ import {
 
 
 ### B. Asset Loading (`AssetManager`)
-Loads `.vs`/`.fs` shader pairs (with optional `#define` strings or arrays, automatically deduplicated and sorted so variant order never compiles duplicate programs), `.obj` meshes (automatically computing tangents when UVs & normals exist), and textures in parallel.
+Loads `.vs`/`.fs` shader pairs (with optional `#define` strings or arrays, and optional `Custom_Shader_Text` overrides—automatically deduplicated and sorted so variant order never compiles duplicate programs), `.obj` meshes (automatically computing tangents when UVs & normals exist), and textures in parallel.
 ```javascript
 await assets.loadAll({
   shaders: [
@@ -107,28 +107,34 @@ const shipMesh     = assets.getMesh("Models/ship.obj");
 const albedoTex    = assets.getTexture("Textures/hull_albedo.png");
 ```
 
-### C. Transforms & Z-Up Orientation (`Transform`, `Transform2D`)
-All mutators return `this` for fluent chaining, and `gfx.submit(...)` accepts `Transform` / `Transform2D` instances directly.
+### C. Hierarchical Scene Graph & Z-Up Transforms (`Transform`, `Transform2D`)
+All mutators return `this` for fluent chaining, `attach()` / `detach()` build zero-GC parent-child hierarchies with dirty propagation, and `gfx.submit(...)` accepts `Transform` / `Transform2D` instances directly.
 ```javascript
-// 1. 3D Transform (Dual-quaternion / quaternion + TRS)
-const tr = gfx.createTransform3D()
+// 1. 3D Transform + Parent-Child Scene Graph
+const hull = gfx.createTransform3D()
   .setPosition(2.0, -1.0, 0.5)
-  .setScale(1.5) // Uniform scale (or setScale(sx, sy, sz))
   .setRotation(Math.PI * 0.25, new Vec3(0, 0, 1));
 
-tr.rotate(0.02, new Vec3(0, 0, 1), true) // Incremental local rotation
-  .translate(0.1, 0.0, 0.0, true);       // Move along local +X forward
+const turret = gfx.createTransform3D()
+  .setPosition(0.5, 0.0, 0.4)
+  .setScale(0.5);
 
-const fwd  = tr.getForward(); // Local +X in world space
-const left = tr.getLeft();    // Local +Y in world space
-const up   = tr.getUp();      // Local +Z in world space
-gfx.submit(mesh, material, tr);
+hull.attach(turret); // turret inherits hull's world position, rotation, and scale
 
-// 2. Fast 2D Transform (Complex number XY rotation + Z depth layer, zero trig overhead per frame)
+hull.rotate(0.02, new Vec3(0, 0, 1), true) // Automatically marks turret dirty too
+    .translate(0.1, 0.0, 0.0, true);
+
+const fwd  = hull.getForward(); // Local +X in world space
+const left = hull.getLeft();    // Local +Y in world space
+const up   = hull.getUp();      // Local +Z in world space
+gfx.submit(hullMesh, material, hull);
+gfx.submit(turretMesh, material, turret);
+
+// 2. Fast 2D Transform (Complex number XY rotation + Z depth layer + parent-child attach)
 const t2d = gfx.createTransform2D()
   .setPosition(3.0, 1.5, 0.1)
   .setScale(0.75, 0.75)
-  .setRotation(Math.PI * 0.5); // Scalar radian angle around +Z
+  .setRotation(Math.PI * 0.5);
 
 t2d.rotate(0.05).translate(0.2, 0.0, true);
 gfx.submit(quadMesh, unlitMat, t2d);
@@ -179,6 +185,7 @@ if (input.wasKeyReleased(KeyCode.Space))    { /* edge-triggered up */ }
 if (input.wasMousePressed(MouseButton.LEFT)){ /* click at input.mClickX, input.mClickY */ }
 if (input.wasWheelMoved())                  { /* scroll delta: input.wheelX, input.wheelY */ }
 ```
+
 
 ### F. Procedural Meshes, 2D Geometry & Instancing (`Mesh`, `Geometry2D`)
 ```javascript
@@ -270,7 +277,7 @@ const hudCam   = gfx.createCamera2D({ origin: CameraOrigin.BOTTOM_LEFT });
 gfx.createBloomPass({ threshold: 1.0, intensity: 0.85 });
 
 // Layer 0: 3D world with HDR Bloom (clears target, keeps queue for Layer 1)
-// Layer 1: Crisp un-bloomed 2D HUD & Plot2D overlay (preserves Layer 0 color buffer)
+// Layer 1: Crisp un-bloomed 2D HUD, PenelopeUI & Plot2D overlay (preserves Layer 0 color buffer)
 gfx.setRenderLayer([
   { passes: [PassID.BACKGROUND, PassID.OPAQUE, PassID.TRANSPARENT], camera: worldCam, postProcess: true },
   { passes: [PassID.HUD], camera: hudCam, postProcess: false }
@@ -343,7 +350,7 @@ const rt = gfx.createRenderTarget({
   scale: 1.0
 });
 gfx.submit(mesh, material, transform);
-gfx.render(camera, rt); // Renders into rt.colorTexture instead of canvas
+gfx.render(camera, { targetRenderTarget: rt }); // Renders into rt.colorTexture instead of canvas
 
 // Immediate-mode 3D line overlays (rendered in PassID.HUD by default)
 const debug = gfx.createDebugDraw(assets.getShader(ShaderID.DEBUG));
@@ -403,7 +410,7 @@ const bakedGroundTex = gfx.bake(
 
 ### N. Marching Squares & Deformable 2D/2.5D Terrain (`DeformableTerrain`, `MarchingSquares`)
 ```javascript
-import { DeformableTerrain, MarchingSquares } from "./MarchingSquares.js";
+import { DeformableTerrain, MarchingSquares } from "./src/geometry/MarchingSquares.js";
 
 const terrain = new DeformableTerrain(dataFloat32, -10, 10, -10, 10, 64, 64);
 terrain.threshold = 0.5;
@@ -503,7 +510,6 @@ gfx.loop((dt, t) => {
 }, hudCam);
 ```
 
-
 ### R. Instanced Sprite, Thick SDF Line & Bitmap Text Batches (`InstancedBatch`, `LineBatch`, `TextBatch`)
 Supports zero-GC reusable scratch command structs (`batch.draw(cmd)`), concise `drawSprite(...)`, `drawTransform(...)`, `draw2D(...)`, thick solid/dashed lines, and multi-line aligned/rotated HUD text:
 ```javascript
@@ -534,10 +540,88 @@ lineBatch.draw(0, 0, -4, 3, 1.75, 0.3, 0.85, 1.0, 0.7, 0.5);
 textBatch.draw("FPS: 60\nREADY", 20, 60, 16.0, TextAlignment.LEFT, Color.WHITE, 0.0);
 ```
 
+### S. Minimal Application Base Class (`App.js`)
+`App` provides a lightweight fixed-timestep (`60 Hz`) simulation shell with `Penelope`, `AssetManager`, `Input`, `Camera`, `init()`, `update(dt)`, `render(alpha)`, `start()`, `stop()`, and `destroy()`:
+```javascript
+import { App, ShaderID } from "./Penelope.js";
 
-### S. OOP Application & Simulation Base Classes (`App.js`, `PlotSimApp.js`, `Sim2DApp.js`, `Sim3DApp.js`)
-* **`App2D` / `App3D` (`App.js`):** Fixed-timestep (`60 Hz`) physics (`fixedUpdate(fixedDt)`), frame-rate input (`update(dt)`), and interpolated rendering (`render(alpha)`), with pre-configured `sprites`, `lines`, and `texts` batches in `App2D`.
-* **`PlotSimulationApp` (`PlotSimApp.js`), `Sim2DApp` (`Sim2DApp.js`), & `Sim3DApp` (`Sim3DApp.js`):** Interactive simulation runners with pure-WebGL `Plot2D` charts (`this.createPlot(...)`), `setMultiplot(rows, cols)` auto-grid layouts, `ParameterBinder` dynamic JS sliders/buttons (`this.ui.addSlider(...)`), and `Space` / `KeyR` pause/reset hotkeys.
+export class MyApp extends App
+{
+  constructor()
+  {
+    super("#gl-canvas", true); // true = 2D camera, false = 3D camera
+  }
+
+  async init()
+  {
+    await this.assets.loadAll({ shaders: [ShaderID.UI_ROUNDED, ShaderID.TEXT_INSTANCED] });
+    this.gfx.createUI();
+  }
+
+  update(dt) { /* Fixed 60 Hz simulation step */ }
+
+  render(alpha)
+  {
+    if (this.gfx.addButton(140, 60, 180, 38, 8, "Action")) { /* clicked */ }
+  }
+}
+
+const app = new MyApp();
+await app.start();
+```
+
+### T. Immediate-Mode SDF Rounded UI (`PenelopeUI`, `UITheme`)
+Single-draw-call instanced SDF rounded-rectangle UI rendered in `PassID.HUD` with 6 built-in color themes (`UITheme.SLATE`, `AMBER`, `LIGHT`, `EMERALD`, `CRIMSON`, `BLUEPRINT`) and default pulsing hover/active borders:
+```javascript
+import { UITheme } from "./Penelope.js";
+
+await assets.loadAll({ shaders: [ShaderID.UI_ROUNDED, ShaderID.TEXT_INSTANCED] });
+const ui = gfx.createUI(null, 256, UITheme.SLATE);
+ui.setTheme(UITheme.EMERALD);
+
+const padXY = new Float32Array([0.0, 0.0]);
+let menuOpen = true, active = false, speed = 2.0, gain = 0.5;
+
+// Inside gfx.loop (with a BOTTOM_LEFT Camera2D):
+menuOpen = gfx.addFoldableMenu(150, 420, 220, 36, 160, menuOpen, 8, "Settings");
+if (menuOpen) {
+  if (gfx.addButton(150, 370, 190, 34, 8, "Reset")) speed = 2.0;
+  active = gfx.addToggle(95, 325, 50, 24, active, "Run");
+  speed  = gfx.addSlider(150, 275, 190, 14, 0, 5, speed, 0.1, 7, false, "Speed");
+}
+gfx.addProgressBar(420, 420, 200, 16, 0, 5, speed, 8, "Progress");
+gain = gfx.addKnob(370, 340, 28, 0, 1, gain, false, "Gain", false);
+gfx.addWeathervane(470, 340, 28, 0, 1, gain, "Heading", 4);
+gfx.add2DPad(420, 200, 140, 140, -1, 1, padXY, 8, "XY Pad", false);
+gfx.addSparkline(420, 80, 200, 60, historyArray, historyArray.length, 6, "Telemetry", true);
+```
+
+### U. Pluggable Custom Shader Hooks (`Custom_Shader_Text`)
+Inject custom GLSL uniforms and surface/widget functions directly into `ShaderID.UI_ROUNDED` (`shadeWidget`), `ShaderID.LIT` (`shadeSurface`, Forward & Deferred), and `ShaderID.UNLIT` (`shadeUnlit`):
+```javascript
+import { Custom_Shader_Text, ShaderID } from "./Penelope.js";
+
+const customUI = new Custom_Shader_Text(
+  `
+  vec4 shadeWidget(float d, vec2 uv, vec2 localPos, vec2 halfSize, vec4 fill, vec4 border, vec4 params)
+  {
+    float bodyAlpha = 1.0 - smoothstep(-0.75, 0.75, d);
+    vec3 tint = fill.rgb + u_flash * border.rgb * 0.25;
+    return vec4(tint, fill.a * bodyAlpha);
+  }
+  `,
+  `uniform float u_flash;`
+);
+
+await assets.loadAll({
+  shaders: [
+    { path: ShaderID.UI_ROUNDED, customText: customUI },
+    ShaderID.TEXT_INSTANCED
+  ]
+});
+const customShader = assets.getShader(ShaderID.UI_ROUNDED, "", customUI);
+const ui = gfx.createUI(customShader);
+```
 
 ---
 
@@ -548,14 +632,16 @@ textBatch.draw("FPS: 60\nREADY", 20, 60, 16.0, TextAlignment.LEFT, Color.WHITE, 
 | **Pass Ordering** | `PassID.BACKGROUND` (0) -> `OPAQUE` (10) -> `CUTOUT` (20) -> `TRANSPARENT` (30) -> `HUD` (40) |
 | **Shader `include`s** | `#include "GlobalUBO"` (binding `0`), `#include "LightUBO"` (binding `1`), `#include "Lighting"` |
 | **Shader `define`s** | `ShaderFlag.DEFERRED_PASS`, `INSTANCED`, `ALBEDO_MAP`, `NORMAL_MAP`, `HEIGHT_MAP` |
+| **Custom Shader Hooks** | Pass `Custom_Shader_Text(bodyGLSL, uniformsGLSL)` to `assets.loadAll` / `getShader` to override `shadeWidget`, `shadeSurface`, or `shadeUnlit` |
 | **Camera Viewport vs. Pos** | `camera.screenX` / `screenY` / `width` / `height` define the WebGL viewport rect; `camera.x` / `y` / `z` read/write `camera.transform.position` |
 | **DebugDraw Circles** | Method is `drawCircleXY(cx, cy, z, radius, segs, r, g, b, a)` (not `drawCircle`) |
 | **Shadow1D Atlas Units** | `Shadow1D.bindUniforms` binds Layer 1 and Layer 2 to top-down units `MAX_COMBINED_TEXTURE_IMAGE_UNITS - 2` and `- 1` |
 | **GPUPicker Ordering & IDs** | Submit and call `picker.pick(...)` **before** submitting main frame meshes (`render` flushes the queue); reserve ID `0` for background misses |
 | **Named UBO Params** | `gfx.registerGlobalParameter("wind")` allocates a slot (`0..7`, `GlobalParam.TIME` is pre-registered at `0`); set via `gfx.setGlobalParameter("wind", val)` |
-| **Resource Lifecycle** | `gfx.destroy()` automatically destroys `post`, `shadow1D`, `debug`, `input`, `batches`, `gbuffer`, and everything in `gfx.managedResources` (`Mesh`, `Material`, `Shader`, `Texture`, `RenderTarget`, `Plot2D`, `GPUPicker`); call `assets.destroy()` separately |
+| **Resource Lifecycle** | `gfx.destroy()` automatically destroys `post`, `shadow1D`, `debug`, `input`, `batches`, `gbuffer`, and everything in `gfx.managedResources` (`Mesh`, `Material`, `Shader`, `Texture`, `RenderTarget`, `Plot2D`, `PenelopeUI`, `GPUPicker`); call `assets.destroy()` separately |
 | **AttribLoc Layout** | `POSITION` (0), `NORMAL` (1), `TANGENT` (2), `UV` (3), `COLOR` (4), `INSTANCE_MODEL` (5..8), `INSTANCE_COLOR` (9), `INSTANCE_UV` (10), `CUSTOM_INSTANCE` (12..15) |
 | **Custom Instancing** | Pass explicit `instanceCount` to `mesh.uploadInstanceAttribute(loc, data, components, count)` so pre-allocated buffers don't overwrite `mesh.instanceCount` |
 | **TypedArray Freezing** | Never call `Object.freeze()` on populated `Float32Array` instances (throws `TypeError` in JS); freeze outer JS arrays of stops instead |
+
 
 

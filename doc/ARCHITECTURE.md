@@ -10,22 +10,21 @@ A high-level blueprint of how **Penelope Engine V1.0** routes data each frame, m
                         +-----------------------------------------+
 
                         |            User Application             |
-                        | (Main.js / App / PlotSimulationApp /    |
-                        |          Express gfx.run())             |
+                        |  (Main.js / App / Express gfx.run())    |
                         +--------------------+--------------------+
                                              |
                                              v
 +----------------------+        +-------------------------+        +----------------------+
 
 |    AssetManager      |------->|      Penelope (gfx)     |<-------|     Express.js       |
-|  .vs/.fs/.obj/imgs   |        |  (Single Entry Facade)  |        |  Fallback Shaders &  |
-+----------------------+        | + managedResources Set  |        |  Primitives/Entities |
-                                +------------+------------+        +----------------------+
+| .vs/.fs/.obj/imgs +  |        |  (Single Entry Facade)  |        |  Fallback Shaders &  |
+|  Custom_Shader_Text  |        | + managedResources Set  |        |  Primitives/Entities |
++----------------------+        +------------+------------+        +----------------------+
                                              |
           +------------------+---------------+---------------+------------------+
           v                  v               v               v                  v
-+------------------+ +--------------+ +-------------+ +-------------+ +------------------+
-
+  Renderer / Pipelines   PenelopeUI       Plot2D          Batches         Subsystems
+  (Forward / Deferred)  (SDF Widgets)  (Text+LineBatch) (Inst/Line/Text) (Shadow1D/Post/Pick)
 ```
 
 ---
@@ -41,6 +40,7 @@ Every frame follows a deterministic, zero-heap-allocation flow:
    +-- For each layer in gfx.renderLayers:
    |     +-- layer.camera?.setViewport(0, 0, w, h, dpr)
    +-- gfx.setGlobalParameter(GlobalParam.TIME, timeSeconds)
+   +-- gfx.ui?.begin() --> snapshots pointer state & resets per-frame widget ID/instance count
 
 2. User Update & Submission Phase
    +-- Optional Offscreen Pick (on click/hover, BEFORE visual submits):
@@ -50,15 +50,20 @@ Every frame follows a deterministic, zero-heap-allocation flow:
    |                        --> submitBox / submitCaster (Layer 2)
    +-- Optional Deformable Terrain:
    |     terrain.update(gfx) --> MarchingSquares.submitShadows(...)
+   +-- Optional Immediate-Mode SDF UI:
+   |     gfx.addButton / addSlider / addKnob / add2DPad / addSparkline / addFoldableMenu ...
+   |     --> hit-tests pointer & writes rounded-box instance attributes + TextBatch glyphs
    +-- Optional 2D HUD Plotting:
-   |     curve.pushPoint(x, y) --> plot.update(allData?) --> plot.submit() (queues PassID.HUD)
-   +-- Optional Instanced / Thick SDF Line Batches:
-   |     spriteBatch.draw(cmd) / lineBatch.draw(...) --> writes into pre-allocated typed arrays
+   |     curve.addPoint(x, y) --> plot.render() (queues PassID.HUD lines + TextBatch labels)
+   +-- Optional Instanced / Thick SDF Line / Bitmap Text Batches:
+   |     spriteBatch.draw(cmd) / lineBatch.draw(...) / textBatch.draw(...)
+   |     --> writes into pre-allocated typed arrays
    +-- Scene Queueing:
          gfx.submit(mesh, material, transformOrMat4, uniformList?) --> pushes into Renderer.renderQueue
 
 3. gfx.endFrame(camera)
-   +-- For each batch in gfx.batches (InstancedBatch, LineBatch):
+   +-- gfx.ui?.flush() --> uploads SDF widget instances & submits PassID.HUD draw call
+   +-- For each batch in gfx.batches (InstancedBatch, LineBatch, TextBatch):
    |     +-- batch.flush() --> uploads subarrays & submits instanced draw call
    +-- debug.flush(gfx) --> batches GL_LINES into PassID.HUD draw call
    +-- gfx.render(camera, targetRT)
@@ -66,7 +71,7 @@ Every frame follows a deterministic, zero-heap-allocation flow:
 
    |     |     +-- Iterates ordered layers (e.g., Layer 0: 3D OPAQUE + Bloom -> Layer 1: Camera2D HUD):
    |     |           +-- Uploads GlobalUBO & LightUBO for layer.camera
-   |     |           +-- Sorts renderQueue once; filters by layer.passes (PassID Set)
+   |     |           +-- Sorts renderQueue once (preserving PassID.HUD order); filters by layer.passes
    |     |           +-- Clears target on layer 0 (or layer.clearTarget), preserves prior layers otherwise
    |     |           +-- Keeps queue until final layer (keepQueue = i < lastIdx)
    |     |           +-- Runs post.render() only on layers with layer.postProcess === true
@@ -74,7 +79,7 @@ Every frame follows a deterministic, zero-heap-allocation flow:
    |     +-- [IF Single-Camera Mode (renderLayers empty)]
    |           +-- Uploads GlobalUBO (binding 0) & LightUBO (binding 1)
    |           +-- Updates Shadow1D: uploads Layer 1 R32F atlas + runs Layer 2 GPU ray pass
-   |           +-- Sorts renderQueue by (passID, shader.id, material.id)
+   |           +-- Sorts renderQueue by (passID, shader.id, material.id) (preserving HUD order)
 
    |           |
    |           +-- [IF Forward Mode]
@@ -88,7 +93,6 @@ Every frame follows a deterministic, zero-heap-allocation flow:
    |                 +-- 4. Draws Forward TRANSPARENT(30) -> HUD(40) on top
    |           +-- [IF gfx.post active] --> post.render() (BloomPass / ShaderPass -> ACES Tone Map)
    +-- input.endFrame() --> resets per-frame pressed/released/wheel/mouse deltas
-
 ```
 
 ---
@@ -110,13 +114,13 @@ To keep draw calls fast and predictable, Penelope Engine V1.0 enforces fixed har
 
 ## 4. GPU Resource Ownership & Unified Disposal Matrix
 
-All GPU resources created through `Penelope` (`gfx.createMesh`, `createMaterial`, `createUnlitMaterial`, `createLitMaterial`, `createShader`, `createTexture`, `createRenderTarget`, `createPlot2D`, `createPicker`, `bake`, `bakeNormalFromHeight`) are automatically registered in `gfx.managedResources` via `gfx.trackResource(...)`. Calling `.destroy()` early removes the resource from `managedResources` automatically; anything still alive is cleaned up on `gfx.destroy()`.
+All GPU resources created through `Penelope` (`gfx.createMesh`, `createMaterial`, `createUnlitMaterial`, `createLitMaterial`, `createShader`, `createTexture`, `createRenderTarget`, `createPlot2D`, `createUI`, `createPicker`, `bake`, `bakeNormalFromHeight`) are automatically registered in `gfx.managedResources` via `gfx.trackResource(...)`. Calling `.destroy()` early removes the resource from `managedResources` automatically; anything still alive is cleaned up on `gfx.destroy()`.
 
 | Subsystem | Owned WebGL Handles | Destroyed By |
 |---|---|---|
 | **`Penelope` (`gfx`)** | Context reference + managed subsystems (`post`, `shadow1D`, `debug`, `input`, `batches`, `gbuffer`, `Express` cache) + `managedResources` Set | `gfx.destroy()` (call last) |
 | **`Renderer`** | `GlobalUBO`, `LightUBO`, fullscreen bake VAO | `gfx.destroy()` |
-| **`AssetManager`** | All disk-loaded `Shader`, `Mesh`, and `Texture` instances | `assets.destroy()` (independent of `gfx.destroy()`) |
+| **`AssetManager`** | All disk-loaded `Shader` (including `Custom_Shader_Text` variants), `Mesh`, and `Texture` instances | `assets.destroy()` (independent of `gfx.destroy()`) |
 | **`Mesh`** | `VAO`, `vbos[0..4]`, `ebo`, `instanceMatrixVBO`, `instanceVBOs` Map | `mesh.destroy()` or `gfx.destroy()` (if created via `gfx`) |
 | **`Shader`** | `WebGLProgram` (`glProgramID`) | `shader.destroy()` or `gfx.destroy()` |
 | **`Texture`** | `WebGLTexture` (`texID`) | `tex.destroy()` or `gfx.destroy()` |
@@ -125,8 +129,9 @@ All GPU resources created through `Penelope` (`gfx.createMesh`, `createMaterial`
 | **`PostProcess`** | Ping-pong `RGBA16F` `RenderTarget`s, ACES tone-map shader, attached `PostPass`es | `post.destroy()` or `gfx.destroy()` |
 | **`Shadow1D`** | Layer 1 `R32F` `Texture`, Layer 2 `RGBA16F` `RenderTarget`, segment `Texture`, ray `Shader`, empty `VAO` | `shadow1D.destroy()` or `gfx.destroy()` |
 | **`GPUPicker`** | `RGBA8` `RenderTarget`, internal pick `Material` | `picker.destroy()` or `gfx.destroy()` |
-| **`InstancedBatch` / `LineBatch`** | Dynamic instance VBOs / `Mesh` + `Material` | `batch.destroy()` or `gfx.destroy()` |
-| **`Plot2D` / `Curve`** | Axis & grid `Mesh`/`Material`s (`PassID.HUD`), per-curve line `Mesh`, instanced symbol `Mesh`, `Material`s | `plot.destroy()` or `gfx.destroy()` |
+| **`InstancedBatch` / `LineBatch` / `TextBatch`** | Dynamic instance VBOs / `Mesh` + `Material` + ASCII font atlas `Texture` | `batch.destroy()` or `gfx.destroy()` |
+| **`PenelopeUI`** | Instanced unit quad `Mesh`, SDF `Material` (`PassID.HUD`), `TextBatch` | `ui.destroy()` or `gfx.destroy()` |
+| **`Plot2D` / `Curve`** | `LineBatch` (`PassID.HUD`) + `TextBatch` (`PassID.HUD`) + ring-buffer data arrays | `plot.destroy()` or `gfx.destroy()` |
 | **`DeformableTerrain`** | `areaMesh` (`Mesh`), `edgeMesh` (`Mesh`) | `terrain.destroy()` (plus `gfx.destroy()` cleans up its meshes) |
 
 ---
@@ -137,10 +142,4 @@ All GPU resources created through `Penelope` (`gfx.createMesh`, `createMaterial`
    * Hook into `Renderer.render()` right after the fullscreen lighting pass.
    * Bind a unit sphere/cone `Mesh` with instanced `{ pos, radius, color }` attributes, set `gl.blendFunc(gl.ONE, gl.ONE)`, `gl.cullFace(gl.FRONT)`, and `gl.depthFunc(gl.GEQUAL)`.
 2. **Instanced `GPUPicker` (`Picker.js` + `Shaders/pick_id`):**
-   * Load `ShaderID.PICK_ID` with `defines: ShaderFlag.INSTANCED` (`pick_id.vs` / `pick_id.fs` already read `a_instanceColor`).
-   * Add `GPUPicker.encodeInstanceColors(ids, outFloat32)` and `submitInstanced(mesh)` using a second `instancedMaterial`.
-3. **Static Geometry Batching (`StaticBatch.js`):**
-   * Concatenate transformed vertex arrays (`positions`, `normals`, `uvs`, `tangents`) and offset `indices` for static meshes sharing a `Material` into a single `Mesh` with `keepCPUData = false`.
-4. **2D Spatial Grid / Heatmap Layer (`ColorGrid2D` in `Plot2D.js`):**
-   * Pair `Color.sampleGradient(t, Color.MAP_VIRIDIS, out)` with a vertex-colored `Mesh` (`AttribLoc.COLOR`) or `R32F`/`RGBA8` `Texture` quad inside `PlotFrame` for scalar field visualization `z = f(x, y)`.
 
